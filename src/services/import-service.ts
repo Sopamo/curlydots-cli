@@ -56,6 +56,13 @@ export async function runImport(
     throw new Error('No target language found in CSV');
   }
 
+  const usesJson = parser.name === 'json';
+  const sourceLanguage = firstRow.sourceLanguage;
+  const languageCode = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i;
+  if (usesJson && (!languageCode.test(sourceLanguage) || !languageCode.test(targetLanguage))) {
+    throw new Error('Expected source_language and target_language to be locale codes in the CSV');
+  }
+
   // Build translation map (key -> value)
   const translations = new Map<string, string>();
   const errors: ImportError[] = [];
@@ -72,7 +79,7 @@ export async function runImport(
       continue;
     }
 
-    if (!key.includes('.')) {
+    if (!usesJson && !key.includes('.')) {
       errors.push({
         translationKey: key,
         reason: 'Key must contain file prefix (e.g., "generic.welcome")',
@@ -91,7 +98,8 @@ export async function runImport(
   const langDir = join(translationsDir, targetLanguage);
 
   // Import translations using parser
-  const parserResult = await parser.import(langDir, translations);
+  const sourceLangDir = usesJson ? join(translationsDir, sourceLanguage) : undefined;
+  const parserResult = await parser.import(langDir, translations, sourceLangDir);
 
   return {
     targetLanguage,
