@@ -237,7 +237,12 @@ export async function runTranslationsPush(args: string[]): Promise<void> {
     );
 
     // Step 4: Filter out keys that already have a source value
-    const existingSet = new Set(existing.data?.sourceKeys ?? existing.data?.keys ?? []);
+    const serverSourceKeys = existing.data?.sourceKeys;
+    const knownKeys = serverSourceKeys === undefined ? existing.data?.keys : serverSourceKeys;
+    if (!Array.isArray(knownKeys) || knownKeys.some((key) => typeof key !== 'string')) {
+      throw new Error('Invalid existing translation keys response.');
+    }
+    const existingSet = new Set(knownKeys);
     const newEntries = entries.filter((e) => !existingSet.has(e.key));
     const skipped = entries.length - newEntries.length;
 
