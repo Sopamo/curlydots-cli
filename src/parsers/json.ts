@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Parser } from '../types';
-import { applyCatalogValues, flattenCatalog } from './json-catalog.mjs';
+import { applyCatalogValues, indexCatalog } from './json-catalog.mjs';
 
 async function readCatalog(file: string): Promise<Record<string, unknown>> {
   return JSON.parse(await readFile(file, 'utf8'));
@@ -11,7 +11,12 @@ export const jsonParser: Parser = {
   name: 'json',
 
   async export(langDir) {
-    return new Map(Object.entries(flattenCatalog(await readCatalog(`${langDir}.json`))));
+    const file = `${langDir}.json`;
+    const { values, skipped } = indexCatalog(await readCatalog(file));
+    for (const key of skipped) {
+      console.warn(`Warning: Key '${key}' in ${file} is not a string, skipping`);
+    }
+    return new Map(Object.entries(values));
   },
 
   async import(langDir, translations, sourceLangDir) {

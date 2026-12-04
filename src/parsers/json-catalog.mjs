@@ -1,10 +1,15 @@
-const unsafeSegments = new Set(['__proto__', 'prototype', 'constructor']);
+const unsafeSegments = new Set(['__proto__']);
 
 export function indexCatalog(catalog) {
   const values = {};
   const paths = new Map();
+  const skipped = [];
   function visit(value, segments) {
     const key = segments.join('.');
+    if (value === null || typeof value === 'number' || typeof value === 'boolean') {
+      skipped.push(key);
+      return;
+    }
     if (typeof value === 'string') {
       if (!key || Object.hasOwn(values, key)) throw new Error(`Ambiguous translation key: ${key}`);
       values[key] = value;
@@ -24,11 +29,7 @@ export function indexCatalog(catalog) {
   if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog))
     throw new Error('Expected a catalog object');
   visit(catalog, []);
-  return { values, paths };
-}
-
-export function flattenCatalog(catalog) {
-  return indexCatalog(catalog).values;
+  return { values, paths, skipped };
 }
 
 function createTranslatedArray(shape, prefix, incoming, arrayPath = prefix) {
@@ -36,6 +37,7 @@ function createTranslatedArray(shape, prefix, incoming, arrayPath = prefix) {
     if (!incoming.has(prefix)) throw new Error(`Incomplete translation array: ${arrayPath}`);
     return incoming.get(prefix);
   }
+  if (shape === null || typeof shape !== 'object') return shape;
   if (Array.isArray(shape))
     return shape.map((child, index) =>
       createTranslatedArray(child, `${prefix}.${index}`, incoming, arrayPath),
@@ -74,7 +76,7 @@ export function applyCatalogValues(existing, entries, source = existing) {
       node = node[segment];
     }
     const leaf = segments.at(-1);
-    if (Object.hasOwn(node, leaf) && typeof node[leaf] !== 'string')
+    if (Object.hasOwn(node, leaf) && node[leaf] !== null && typeof node[leaf] !== 'string')
       throw new Error(`Conflicting structure for ${key}`);
     node[leaf] = value;
     changedKeys++;

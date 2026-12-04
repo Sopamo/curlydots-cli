@@ -1,4 +1,4 @@
-import { expect, it } from 'bun:test';
+import { expect, it, spyOn } from 'bun:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -48,6 +48,62 @@ it('round-trips JSON catalogs through the built-in parser and CSV import', async
     await writeFile(join(dir, 'en.json'), '{"a.b":"one","a":{"b":"two"}}');
     await expect(jsonParser.export(join(dir, 'en'))).rejects.toThrow('Ambiguous translation key');
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('accepts reserved-looking keys and skips non-string values with a warning', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'curlydots-json-'));
+  const warn = spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    await writeFile(
+      join(dir, 'en.json'),
+      JSON.stringify({
+        editor: { prototype: 'Create prototype', constructor: 'Builder' },
+        save: 'Save',
+        count: 5,
+        pending: null,
+        enabled: true,
+        steps: ['One', null],
+      }),
+    );
+    const exported = await jsonParser.export(join(dir, 'en'));
+    expect(Object.fromEntries(exported)).toEqual({
+      'editor.prototype': 'Create prototype',
+      'editor.constructor': 'Builder',
+      save: 'Save',
+      'steps.0': 'One',
+    });
+    expect(warn.mock.calls.map(([message]) => message)).toEqual([
+      `Warning: Key 'count' in ${join(dir, 'en.json')} is not a string, skipping`,
+      `Warning: Key 'pending' in ${join(dir, 'en.json')} is not a string, skipping`,
+      `Warning: Key 'enabled' in ${join(dir, 'en.json')} is not a string, skipping`,
+      `Warning: Key 'steps.1' in ${join(dir, 'en.json')} is not a string, skipping`,
+    ]);
+
+    await writeFile(join(dir, 'de.json'), '{"save":null}');
+    await jsonParser.import(
+      join(dir, 'de'),
+      new Map([
+        ['save', 'Speichern'],
+        ['editor.prototype', 'Prototyp erstellen'],
+        ['steps.0', 'Eins'],
+      ]),
+      join(dir, 'en'),
+    );
+    expect(JSON.parse(await readFile(join(dir, 'de.json'), 'utf8'))).toEqual({
+      save: 'Speichern',
+      editor: { prototype: 'Prototyp erstellen' },
+      steps: ['Eins', null],
+    });
+
+    await writeFile(join(dir, 'fr.json'), '{"__proto__":{"polluted":"yes"}}');
+    await expect(jsonParser.export(join(dir, 'fr'))).rejects.toThrow(
+      'Invalid translation key segment',
+    );
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  } finally {
+    warn.mockRestore();
     await rm(dir, { recursive: true, force: true });
   }
 });
