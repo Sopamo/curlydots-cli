@@ -107,3 +107,30 @@ it('accepts reserved-looking keys and skips non-string values with a warning', a
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it('rejects mismatched objects and arrays without changing the catalog', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'curlydots-json-'));
+  try {
+    const source = join(dir, 'en');
+    const target = join(dir, 'de');
+    const original = '{"menu":["Erste"]}';
+    await writeFile(`${source}.json`, '{"menu":{"title":"Title","item":{"name":"Name"}}}');
+    await writeFile(`${target}.json`, original);
+
+    for (const key of ['menu.title', 'menu.item.name']) {
+      await expect(jsonParser.import(target, new Map([[key, 'Titel']]), source)).rejects.toThrow(
+        `Conflicting structure for ${key}`,
+      );
+      expect(await readFile(`${target}.json`, 'utf8')).toBe(original);
+    }
+
+    await expect(jsonParser.import(source, new Map([['menu.0', 'First']]), target)).rejects.toThrow(
+      'Conflicting structure for menu.0',
+    );
+
+    await jsonParser.import(target, new Map([['menu.0', 'Neu']]), source);
+    expect(await jsonParser.export(target)).toEqual(new Map([['menu.0', 'Neu']]));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

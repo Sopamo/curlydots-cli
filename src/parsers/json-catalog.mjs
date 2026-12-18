@@ -58,20 +58,25 @@ export function applyCatalogValues(existing, entries, source = existing) {
   const incoming = new Map(entries);
   for (const [key, value] of incoming) {
     if (typeof value !== 'string') throw new Error(`Invalid translation value for ${key}`);
-    const segments = sourceIndex.paths.get(key) || existingIndex.paths.get(key);
+    const sourcePath = sourceIndex.paths.get(key);
+    const segments = sourcePath || existingIndex.paths.get(key);
     if (!segments) throw new Error(`Unknown translation key: ${key}`);
     if (segments.some((segment) => !segment || unsafeSegments.has(segment)))
       throw new Error(`Invalid translation key: ${key}`);
     if (Object.hasOwn(existingIndex.values, key) && existingIndex.values[key] === value) continue;
     let node = catalog;
-    let shape = source;
+    let shape = sourcePath ? source : existing;
     for (const [index, segment] of segments.slice(0, -1).entries()) {
-      shape = shape?.[segment];
+      shape = shape[segment];
       if (!Object.hasOwn(node, segment))
         node[segment] = Array.isArray(shape)
           ? createTranslatedArray(shape, segments.slice(0, index + 1).join('.'), incoming)
           : {};
-      if (!node[segment] || typeof node[segment] !== 'object')
+      if (
+        !node[segment] ||
+        typeof node[segment] !== 'object' ||
+        Array.isArray(node[segment]) !== Array.isArray(shape)
+      )
         throw new Error(`Conflicting structure for ${key}`);
       node = node[segment];
     }
