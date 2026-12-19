@@ -288,12 +288,7 @@ export interface TranslationResponse {
  * Translate command status
  */
 export type TranslateStatus =
-  | 'idle'
-  | 'confirming'
-  | 'translating'
-  | 'complete'
-  | 'error'
-  | 'aborted';
+  'idle' | 'confirming' | 'translating' | 'complete' | 'error' | 'aborted';
 
 /**
  * Zustand store state for the translate command

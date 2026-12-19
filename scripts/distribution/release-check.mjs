@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 import {
+  findTargetByPackageName,
   PLATFORM_PACKAGE_NAMES,
   PLATFORM_PACKAGE_TARGETS,
-  findTargetByPackageName,
 } from './targets.mjs';
 
 export const REQUIRED_RELEASE_ARCHIVES = PLATFORM_PACKAGE_TARGETS.map((target) => target.artifact);
