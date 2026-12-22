@@ -47,6 +47,8 @@ export function clearParsers(): void {
 export type { Parser } from '../types';
 
 // Import and register built-in parsers
+import { jsonParser } from './json';
 import { nodeModuleParser } from './node-module';
 
 registerParser(nodeModuleParser);
+registerParser(jsonParser);

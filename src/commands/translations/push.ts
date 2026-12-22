@@ -236,8 +236,13 @@ export async function runTranslationsPush(args: string[]): Promise<void> {
       `Server has ${chalk.bold(existingCount)} existing ${plural(existingCount, 'key')}`,
     );
 
-    // Step 4: Filter out keys that already exist on server
-    const existingSet = new Set(existing.data?.keys ?? []);
+    // Step 4: Filter out keys that already have a source value
+    const serverSourceKeys = existing.data?.sourceKeys;
+    const knownKeys = serverSourceKeys === undefined ? existing.data?.keys : serverSourceKeys;
+    if (!Array.isArray(knownKeys) || knownKeys.some((key) => typeof key !== 'string')) {
+      throw new Error('Invalid existing translation keys response.');
+    }
+    const existingSet = new Set(knownKeys);
     const newEntries = entries.filter((e) => !existingSet.has(e.key));
     const skipped = entries.length - newEntries.length;
 

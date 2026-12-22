@@ -554,6 +554,7 @@ export interface Parser {
    *
    * @param langDir - Absolute path to language directory (e.g., "/project/translations/de")
    * @param translations - Map of dot-notation key paths to translation values
+   * @param sourceLangDir - Optional source path stem for parsers that preserve catalog structure
    * @returns Summary of files created and modified
    *
    * @example
@@ -561,5 +562,9 @@ export interface Parser {
    * const translations = new Map([["generic.welcome", "Hallo"]]);
    * await parser.import("/project/translations/de", translations);
    */
-  import(langDir: string, translations: Map<string, string>): Promise<ParserImportResult>;
+  import(
+    langDir: string,
+    translations: Map<string, string>,
+    sourceLangDir?: string,
+  ): Promise<ParserImportResult>;
 }
