@@ -100,4 +100,5 @@ export async function uploadTranslationKeys(
 
   return { uploaded, batches };
 }
+
 import type { CliConfig } from '../../config/cli-config';
