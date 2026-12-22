@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -57,13 +57,38 @@ auth.login,Login,en,de,[],[],"Anmelden"`;
     expect(exported.get('auth.login')).toBe('Anmelden');
   });
 
+  it.each([
+    ['source', 'fr,de'],
+    ['target', 'en,fr'],
+  ])('rejects mixed %s languages before writing any translations', async (_, languages) => {
+    const csvPath = join(testFixturesDir, 'mixed.csv');
+    const catalogs = { en: '{"save":"Save"}', de: '{"save":"Sichern"}', fr: '{"save":"Sauver"}' };
+    for (const [locale, contents] of Object.entries(catalogs)) {
+      await writeFile(join(testFixturesDir, `${locale}.json`), contents);
+    }
+    await writeFile(
+      csvPath,
+      `translation_key,source_value,source_language,target_language,code_context,translation_context,translated_value
+save,Save,en,de,[],[],Speichern
+save,Save,${languages},[],[],Autre`,
+    );
+
+    const { runImport } = await import('../../src/commands/import');
+    const result = await runImport({ csvPath, translationsDir: testFixturesDir, parser: 'json' });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('same source_language and target_language');
+    for (const [locale, contents] of Object.entries(catalogs)) {
+      expect(await readFile(join(testFixturesDir, `${locale}.json`), 'utf8')).toBe(contents);
+    }
+  });
+
   it('should handle CSV with some empty translations', async () => {
     const csvPath = join(testFixturesDir, 'partial.csv');
     const translationsDir = join(testFixturesDir, 'translations');
 
     const csvContent = `translation_key,source_value,source_language,target_language,code_context,translation_context,translated_value
 generic.hello,Hello,en,de,[],[],"Hallo"
-generic.world,World,en,de,[],[],""
+generic.world,World,fr,it,[],[],""
 generic.test,Test,en,de,[],[],"Test-de"`;
 
     await writeFile(csvPath, csvContent, 'utf-8');

@@ -45,7 +45,7 @@ export async function runImport(
     throw new Error('No valid translations found in CSV (all rows have empty translated_value)');
   }
 
-  // Extract target language from first valid row (all rows have same target)
+  // Each import writes translations for one language pair.
   const firstRow = validRows[0];
   if (!firstRow) {
     throw new Error('No valid translations found in CSV (all rows have empty translated_value)');
@@ -68,6 +68,10 @@ export async function runImport(
   const errors: ImportError[] = [];
 
   for (const row of validRows) {
+    if (row.sourceLanguage !== sourceLanguage || row.targetLanguage !== targetLanguage) {
+      throw new Error('All translated rows must have the same source_language and target_language');
+    }
+
     const key = row.translationKey;
     const value = row.translatedValue;
 
