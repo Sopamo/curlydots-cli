@@ -11,5 +11,6 @@ export interface ExistingKeysResponse {
   data: {
     keys: string[];
     sourceKeys?: string[];
+    sourceValues?: Record<string, string>;
   };
 }

@@ -236,15 +236,42 @@ export async function runTranslationsPush(args: string[]): Promise<void> {
       `Server has ${chalk.bold(existingCount)} existing ${plural(existingCount, 'key')}`,
     );
 
-    // Step 4: Filter out keys that already have a source value
-    const serverSourceKeys = existing.data?.sourceKeys;
+    // Step 4: Keep new keys, and changed source texts when requested
+    const serverSourceValues = existing.data?.sourceValues;
+    if (
+      serverSourceValues !== undefined &&
+      (serverSourceValues === null ||
+        typeof serverSourceValues !== 'object' ||
+        Object.values(serverSourceValues).some((value) => typeof value !== 'string'))
+    ) {
+      throw new Error('Invalid existing translation keys response.');
+    }
+    if (parsedArgs.updateChanged && serverSourceValues === undefined) {
+      throw new Error(
+        '--update-changed needs the current source texts, but the server did not return them. Set the default language in Project Settings, or update your Curlydots server.',
+      );
+    }
+    const sourceValues = new Map(Object.entries(serverSourceValues ?? {}));
+    const serverSourceKeys =
+      existing.data?.sourceKeys === undefined && serverSourceValues !== undefined
+        ? [...sourceValues.keys()]
+        : existing.data?.sourceKeys;
     const knownKeys = serverSourceKeys === undefined ? existing.data?.keys : serverSourceKeys;
     if (!Array.isArray(knownKeys) || knownKeys.some((key) => typeof key !== 'string')) {
       throw new Error('Invalid existing translation keys response.');
     }
     const existingSet = new Set(knownKeys);
-    const newEntries = entries.filter((e) => !existingSet.has(e.key));
-    const skipped = entries.length - newEntries.length;
+    // The server may trim stored texts, so outer whitespace does not count as a change.
+    const isChanged = (entry: { key: string; sourceValue: string }): boolean => {
+      const stored = sourceValues.get(entry.key);
+      return stored !== undefined && stored.trim() !== entry.sourceValue.trim();
+    };
+    const changedCount = entries.filter(isChanged).length;
+    const uploadEntries = entries.filter(
+      (e) => !existingSet.has(e.key) || (parsedArgs.updateChanged && isChanged(e)),
+    );
+    const uploadLabel = parsedArgs.updateChanged ? 'new or changed' : 'new';
+    const skipped = entries.length - uploadEntries.length;
 
     if (skipped > 0) {
       globalLogger.info(
@@ -252,8 +279,18 @@ export async function runTranslationsPush(args: string[]): Promise<void> {
       );
     }
 
-    if (newEntries.length === 0) {
-      globalLogger.success('All keys already exist on server — nothing to upload');
+    if (changedCount > 0 && !parsedArgs.updateChanged) {
+      globalLogger.warn(
+        `${chalk.yellow(String(changedCount))} source ${plural(changedCount, 'text')} changed, not updated. To update them and their translations, run this command with ${chalk.cyan('--update-changed')} on your main branch.`,
+      );
+    }
+
+    if (uploadEntries.length === 0) {
+      globalLogger.success(
+        changedCount > 0
+          ? 'No new keys to upload'
+          : 'All keys already exist on server — nothing to upload',
+      );
       console.log('');
       console.log(
         formatPushSummary({ scanned: entries.length, skipped, uploaded: 0, failed: 0, batches: 0 }),
@@ -261,34 +298,38 @@ export async function runTranslationsPush(args: string[]): Promise<void> {
       return;
     }
 
-    // Step 5: Collect code context (only for new keys)
+    // Step 5: Collect code context (only for uploaded keys)
     globalLogger.info(
-      `Collecting code context for ${chalk.bold(newEntries.length)} new ${plural(newEntries.length, 'key')}...`,
+      `Collecting code context for ${chalk.bold(uploadEntries.length)} ${uploadLabel} ${plural(uploadEntries.length, 'key')}...`,
     );
-    const withContext = await findContextForKeys(newEntries, resolvedPath, ({ current, total }) => {
-      const progress = renderProgressBar(current, total);
-      process.stdout.write(`  ${progress}\r`);
-    });
+    const withContext = await findContextForKeys(
+      uploadEntries,
+      resolvedPath,
+      ({ current, total }) => {
+        const progress = renderProgressBar(current, total);
+        process.stdout.write(`  ${progress}\r`);
+      },
+    );
     process.stdout.write('\n');
     const keysWithContext = withContext.filter((e) => e.contexts && e.contexts.length > 0).length;
     globalLogger.success(
-      `Collected context for ${chalk.bold(keysWithContext)}/${newEntries.length} ${plural(newEntries.length, 'key')}`,
+      `Collected context for ${chalk.bold(keysWithContext)}/${uploadEntries.length} ${plural(uploadEntries.length, 'key')}`,
     );
 
     // Step 6: Build payloads
-    const newPayloads = buildTranslationKeyPayloads(withContext, parsedArgs.source);
+    const payloads = buildTranslationKeyPayloads(withContext, parsedArgs.source);
 
-    // Step 7: Upload new keys with progress bar
-    const totalBatches = Math.ceil(newPayloads.length / parsedArgs.batchSize);
+    // Step 7: Upload keys with progress bar
+    const totalBatches = Math.ceil(payloads.length / parsedArgs.batchSize);
     globalLogger.info(
-      `Uploading ${chalk.bold(newPayloads.length)} new ${plural(newPayloads.length, 'key')} in ${chalk.bold(totalBatches)} ${plural(totalBatches, 'batch')}...`,
+      `Uploading ${chalk.bold(payloads.length)} ${uploadLabel} ${plural(payloads.length, 'key')} in ${chalk.bold(totalBatches)} ${plural(totalBatches, 'batch')}...`,
     );
 
     const result = await uploadTranslationKeys(
       client,
       projectUuid,
       token,
-      newPayloads,
+      payloads,
       parsedArgs.batchSize,
       ({ batch, totalBatches: total, uploaded, total: totalKeys }) => {
         const progress = renderProgressBar(uploaded, totalKeys);
