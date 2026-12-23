@@ -36,7 +36,7 @@ export async function fetchExistingTranslationKeys(
   token: string,
 ): Promise<ExistingKeysResponse> {
   return client.get<ExistingKeysResponse>(
-    `/api/projects/${projectUuid}/translation-keys?includeSourceKeys=1`,
+    `/api/projects/${projectUuid}/translation-keys?includeSourceKeys=1&includeSourceValues=1`,
     { token },
   );
 }

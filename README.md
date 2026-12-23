@@ -323,7 +323,7 @@ Nested keys are flattened: `settings.title`, `settings.notifications`
 
 ## Translations Push Command
 
-Upload new translation keys to the backend, including code context and default language values.
+Upload new translation keys to the backend, including code context and default language values. Existing keys are only updated with `--update-changed`, see [Changed source texts](#changed-source-texts).
 
 ```bash
 curlydots translations push --project <uuid> --repo <path> --translations-dir <path> --source <lang> --parser <name>
@@ -348,6 +348,15 @@ Config caveat: `translations push` resolves project, config, and auth files from
 | `--api-token <token>` | API token override (optional if logged in) |
 | `--extensions <list>` | Comma-separated extensions to scan (default: all files) |
 | `--batch-size <n>` | Upload batch size (default: 100) |
+| `--update-changed` | Also upload changed source texts and update their translations |
+
+### Changed source texts
+
+A normal push uploads new keys only. If a source text differs from the one stored in Curlydots, the push leaves it alone and reports how many texts changed.
+
+With `--update-changed`, the push also uploads changed texts. Curlydots then revises their translations in every language, including ones edited by hand, and stays close to the existing wording.
+
+All branches share the same translations. Use the flag only on the branch your translations follow, usually in CI after a merge to `main`. On a feature branch or an outdated checkout it would replace the current texts with unmerged or old ones.
 
 ## Workflow
 
