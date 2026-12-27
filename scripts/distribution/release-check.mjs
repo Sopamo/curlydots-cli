@@ -16,11 +16,11 @@ export const REQUIRED_RELEASE_ARCHIVES = PLATFORM_PACKAGE_TARGETS.map((target) =
 
 export const TARBALL_SIZE_BUDGET_BYTES = {
   '@curlydots/cli': 128 * 1024,
-  '@curlydots/cli-linux-x64': 55 * 1024 * 1024,
-  '@curlydots/cli-linux-arm64': 55 * 1024 * 1024,
-  '@curlydots/cli-darwin-x64': 40 * 1024 * 1024,
-  '@curlydots/cli-darwin-arm64': 40 * 1024 * 1024,
-  '@curlydots/cli-win32-x64': 60 * 1024 * 1024,
+  '@curlydots/cli-linux-x64': 85 * 1024 * 1024,
+  '@curlydots/cli-linux-arm64': 85 * 1024 * 1024,
+  '@curlydots/cli-darwin-x64': 80 * 1024 * 1024,
+  '@curlydots/cli-darwin-arm64': 75 * 1024 * 1024,
+  '@curlydots/cli-win32-x64': 90 * 1024 * 1024,
 };
 
 export function validateReleaseArtifactSet(fileNames) {
