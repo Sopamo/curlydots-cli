@@ -86,7 +86,7 @@ function normalizeCommand(args: string[]): { key: string; rest: string[] } {
 
 function printHelp() {
   globalLogger.info(`
-Curlydots CLI
+CurlyDots CLI
 
 Usage:
   curlydots <command> [options]

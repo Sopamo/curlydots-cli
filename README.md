@@ -1,4 +1,4 @@
-# Curlydots CLI
+# CurlyDots CLI
 
 AI-powered CLI tool for translation management. Extract missing translations, translate using AI, and import translations back into your codebase.
 
@@ -64,12 +64,12 @@ curlydots <command> [options]
 | `auth status` | Display authentication status, expiry, and token source |
 | `auth logout` | Revoke current token and clear secure storage |
 | `translations push` | Push translation JSON payload with context to backend |
-| `translations sync` | Sync the full default-language key set with Curlydots |
+| `translations sync` | Sync the full default-language key set with CurlyDots |
 | `translations status` | Check status of a push request |
 | `extract` | Find missing translations with code context and export to CSV |
 | `translate` | Translate a CSV file using AI (OpenAI) |
 | `import` | Import translated CSV back into translation files |
-| `projects select` | Pick which Curlydots project the CLI should target |
+| `projects select` | Pick which CurlyDots project the CLI should target |
 
 ### Authentication Commands
 
@@ -177,7 +177,7 @@ When no custom settings are provided, the CLI follows the normal login flow.
 2. Your current project has a green dot so you can spot it quickly.
 3. Type the number next to a project to switch; the CLI remembers your choice in a small file so it sticks between runs.
    If `<project>/.curlydots/current-project.json` exists, that local file is updated instead of the global one.
-4. If Curlydots removes your access to a project, the CLI forgets it automatically and asks you to choose again.
+4. If CurlyDots removes your access to a project, the CLI forgets it automatically and asks you to choose again.
 
 Using an API token (`CURLYDOTS_TOKEN` or `.curlydots/auth.json`)? You only see the projects that token is allowed to touch. If there is just one, the CLI reminds you to sign in normally so you can switch between multiple projects.
 
@@ -355,9 +355,9 @@ Config caveat: `translations push` resolves project, config, and auth files from
 
 ### Changed source texts
 
-A normal push uploads new keys only. If a source text differs from the one stored in Curlydots, the push leaves it alone and reports how many texts changed.
+A normal push uploads new keys only. If a source text differs from the one stored in CurlyDots, the push leaves it alone and reports how many texts changed.
 
-With `--update-changed`, the push also uploads changed texts. Curlydots then revises their translations in every language, including ones edited by hand, and stays close to the existing wording.
+With `--update-changed`, the push also uploads changed texts. CurlyDots then revises their translations in every language, including ones edited by hand, and stays close to the existing wording.
 
 All branches share the same translations. Use the flag only on the branch your translations follow, usually in CI after a merge to `main`. On a feature branch or an outdated checkout it would replace the current texts with unmerged or old ones.
 
@@ -419,7 +419,7 @@ bun run lint
 
 ## Adding a Parser
 
-Parsers must return full lookup keys, not leaf keys. For example, values used in code as `i18n.get('users.name')`, `i18n.get('products.name')`, and `i18n.get('admin.products.name')` must be returned as three distinct keys. Do not collapse them to `name`, because Curlydots de-duplicates uploads by the final `translationKey` string.
+Parsers must return full lookup keys, not leaf keys. For example, values used in code as `i18n.get('users.name')`, `i18n.get('products.name')`, and `i18n.get('admin.products.name')` must be returned as three distinct keys. Do not collapse them to `name`, because CurlyDots de-duplicates uploads by the final `translationKey` string.
 
 1. Create `src/parsers/my-parser.ts`:
 

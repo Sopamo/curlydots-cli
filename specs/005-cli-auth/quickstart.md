@@ -6,11 +6,11 @@
 
 ## Overview
 
-This guide provides step-by-step instructions for setting up and using the Curlydots CLI authentication and translation push functionality.
+This guide provides step-by-step instructions for setting up and using the CurlyDots CLI authentication and translation push functionality.
 
 ## Prerequisites
 
-- Curlydots CLI installed
+- CurlyDots CLI installed
 - Node.js/Bun.js runtime
 - Internet connection for authentication
 - Default web browser

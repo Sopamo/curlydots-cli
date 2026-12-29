@@ -1,10 +1,10 @@
 openapi: 3.0.3
 info:
-  title: Curlydots CLI API
+  title: CurlyDots CLI API
   description: API for CLI authentication and translation management
   version: 1.0.0
   contact:
-    name: Curlydots Team
+    name: CurlyDots Team
   license:
     name: MIT
 

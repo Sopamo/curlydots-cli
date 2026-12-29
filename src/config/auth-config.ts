@@ -59,7 +59,7 @@ function warnUnsupportedSchemaVersion(filePath: string, version: number): void {
 
   warnedVersionPaths.add(filePath);
   console.warn(
-    `[curlydots] ${filePath} uses schemaVersion ${version}, but this CLI supports up to ${AUTH_SCHEMA_VERSION}. Please update Curlydots CLI.`,
+    `[curlydots] ${filePath} uses schemaVersion ${version}, but this CLI supports up to ${AUTH_SCHEMA_VERSION}. Please update CurlyDots CLI.`,
   );
 }
 

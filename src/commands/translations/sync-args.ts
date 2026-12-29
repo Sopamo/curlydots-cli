@@ -120,7 +120,7 @@ export function validateSyncArgs(args: SyncArgs): string[] {
 
 export function printSyncHelp(): void {
   console.log(`
-curlydots translations sync - Sync default-language translation keys with Curlydots
+curlydots translations sync - Sync default-language translation keys with CurlyDots
 
 USAGE:
   curlydots translations sync [options]

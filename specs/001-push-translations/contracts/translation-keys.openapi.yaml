@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: Curlydots Translation Keys API
+  title: CurlyDots Translation Keys API
   version: 1.0.0
 servers:
   - url: https://curlydots.com

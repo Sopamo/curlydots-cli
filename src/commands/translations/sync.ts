@@ -112,7 +112,7 @@ export async function runTranslationsSync(args: string[]): Promise<void> {
 
     if (emptyKeys.length > 0) {
       globalLogger.warn(
-        `Skipping keys with an empty "${parsedArgs.source}" value; Curlydots rejects empty source values, so these keys will not appear in the admin: ${emptyKeys.join(', ')}`,
+        `Skipping keys with an empty "${parsedArgs.source}" value; CurlyDots rejects empty source values, so these keys will not appear in the admin: ${emptyKeys.join(', ')}`,
       );
     }
 

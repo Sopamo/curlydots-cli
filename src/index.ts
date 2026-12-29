@@ -15,6 +15,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
-  globalLogger.error('Fatal error occurred while running Curlydots CLI.', error);
+  globalLogger.error('Fatal error occurred while running CurlyDots CLI.', error);
   process.exitCode = 1;
 });

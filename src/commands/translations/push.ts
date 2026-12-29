@@ -248,7 +248,7 @@ export async function runTranslationsPush(args: string[]): Promise<void> {
     }
     if (parsedArgs.updateChanged && serverSourceValues === undefined) {
       throw new Error(
-        '--update-changed needs the current source texts, but the server did not return them. Set the default language in Project Settings, or update your Curlydots server.',
+        '--update-changed needs the current source texts, but the server did not return them. Set the default language in Project Settings, or update your CurlyDots server.',
       );
     }
     const sourceValues = new Map(Object.entries(serverSourceValues ?? {}));
