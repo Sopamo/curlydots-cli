@@ -39,7 +39,7 @@ describe('distribution/release-workflow', () => {
     expect(workflow).toContain('publish-npm:');
     expect(workflow).toContain('install-smoke:');
     expect(workflow).toContain('uses: oven-sh/setup-bun@v2');
-    expect(workflow).toContain('bun-version: 1.3.8');
+    expect(workflow).toContain('bun-version: 1.5.0');
     expect(workflow).toContain('name: Sync package version from release tag');
     expect(workflow).toContain('npm pkg set "version=${VERSION}"');
     expect(workflow).toContain('name: Build ${{ matrix.platform_id }}');

@@ -13,6 +13,7 @@ export interface PushArgs {
   apiHost?: string;
   apiToken?: string;
   batchSize: number;
+  updateChanged: boolean;
   help: boolean;
 }
 
@@ -31,6 +32,7 @@ export function parsePushArgs(args: string[]): PushArgs {
     apiHost: undefined,
     apiToken: undefined,
     batchSize: 100,
+    updateChanged: false,
     help: false,
   };
 
@@ -65,6 +67,8 @@ export function parsePushArgs(args: string[]): PushArgs {
       result.apiHost = args[++i] || result.apiHost;
     } else if (arg === '--api-token') {
       result.apiToken = args[++i] || '';
+    } else if (arg === '--update-changed') {
+      result.updateChanged = true;
     } else if (arg === '--batch-size') {
       result.batchSize = Number.parseInt(args[++i] || '100', 10);
     }
@@ -126,7 +130,7 @@ export function validatePushArgs(args: PushArgs): string[] {
 
 export function printPushHelp(): void {
   console.log(`
-curlydots translations push - Upload missing translation keys
+curlydots translations push - Upload new translation keys and, on request, changed source texts
 
 USAGE:
   curlydots translations push [options]
@@ -142,6 +146,8 @@ OPTIONS:
   --api-host <url>               API host override (otherwise uses configured apiEndpoint)
   --api-token <token>            API token override
   --batch-size <n>               Upload batch size [default: 100]
+  --update-changed               Also upload changed source texts and update their translations.
+                                 Use it only on the branch your translations follow, e.g. main
   -h, --help                     Show this help message
 
 PARSERS:

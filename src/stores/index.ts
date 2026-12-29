@@ -5,8 +5,7 @@
  * Use React hooks (useConfigStore, useAnalysisStore) in UI components.
  */
 
-export { configStore, useConfigStore } from './config';
-export type { ConfigState } from './config';
-
-export { analysisStore, useAnalysisStore } from './analysis';
 export type { AnalysisState } from './analysis';
+export { analysisStore, useAnalysisStore } from './analysis';
+export type { ConfigState } from './config';
+export { configStore, useConfigStore } from './config';

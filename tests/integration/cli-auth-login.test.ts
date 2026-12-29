@@ -41,11 +41,12 @@ describe('[module-mock] integration/cli-auth-login', () => {
     logs.warn.length = 0;
     logs.success.length = 0;
     process.exitCode = undefined;
-    process.env.CURLYDOTS_TOKEN = undefined;
+    delete process.env.CURLYDOTS_TOKEN;
     mock.module('../../src/services/auth/browser-login', () => ({
       runBrowserLogin: runBrowserLoginMock,
     }));
     mock.module('../../src/services/auth/token-manager', () => ({
+      ...originalTokenManager,
       persistAuthToken: persistAuthTokenMock,
     }));
     mock.module('../../src/services/storage/secure-store', () => ({
@@ -90,6 +91,7 @@ describe('[module-mock] integration/cli-auth-login', () => {
 
   it('skips login when a valid token already exists', async () => {
     mock.module('../../src/services/auth/token-manager', () => ({
+      ...originalTokenManager,
       persistAuthToken: persistAuthTokenMock,
       clearAuthToken: async () => {},
       loadAuthToken: async () => token,

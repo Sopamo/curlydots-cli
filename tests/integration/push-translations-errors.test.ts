@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -86,6 +86,59 @@ describe('integration/push-translations-errors', () => {
     expect(fetchMock).toHaveBeenCalled();
     expect(process.exitCode).toBe(1);
   });
+
+  const invalidKeysMessage = 'Invalid existing translation keys response.';
+  const setupMessage =
+    'Open Project Settings, set Default Language to the language of your source files, click Save, and rerun your push command.';
+
+  it.each([
+    [
+      'a string in sourceKeys',
+      200,
+      { data: { keys: [], sourceKeys: 'generic.back' } },
+      invalidKeysMessage,
+    ],
+    ['null in sourceKeys', 200, { data: { keys: [], sourceKeys: null } }, invalidKeysMessage],
+    [
+      'a non-string key in sourceKeys',
+      200,
+      { data: { keys: [], sourceKeys: ['generic.back', 404] } },
+      invalidKeysMessage,
+    ],
+    ['a missing default language', 422, { message: setupMessage }, setupMessage],
+  ] as const)(
+    'reports %s and stops before uploading',
+    async (_description, status, body, message) => {
+      const logError = spyOn(console, 'error').mockImplementation(() => {});
+      globalThis.fetch = mock(async (...args: FetchArgs) => {
+        const [input, init] = args;
+        fetchCalls.push({ input, init });
+        return Response.json(body, { status });
+      }) as unknown as typeof fetch;
+
+      const { runTranslationsPush } = await import('../../src/commands/translations/push');
+      await runTranslationsPush([
+        '--project',
+        'project-123',
+        '--repo',
+        TEST_REPO,
+        '--translations-dir',
+        'translations',
+        '--source',
+        'en',
+        '--parser',
+        'node-module',
+        '--api-host',
+        'https://curlydots.com',
+        '--api-token',
+        'token-abc',
+      ]);
+
+      expect(fetchCalls.map((call) => call.init?.method)).toEqual(['GET']);
+      expect(logError).toHaveBeenCalledWith(expect.stringContaining(message));
+      expect(process.exitCode).toBe(1);
+    },
+  );
 
   it('renews an expired stored token before fetching translation keys', async () => {
     const fetchMock = mock(async (...args: FetchArgs) => {

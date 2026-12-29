@@ -17,7 +17,7 @@ describe('openai/client', () => {
     if (originalApiKey) {
       process.env.OPENAI_API_KEY = originalApiKey;
     } else {
-      process.env.OPENAI_API_KEY = undefined;
+      delete process.env.OPENAI_API_KEY;
     }
     resetClient();
   });
@@ -31,7 +31,7 @@ describe('openai/client', () => {
     });
 
     it('should throw if OPENAI_API_KEY is not set', () => {
-      process.env.OPENAI_API_KEY = undefined;
+      delete process.env.OPENAI_API_KEY;
 
       expect(() => createOpenAIClient()).toThrow('OPENAI_API_KEY');
     });
@@ -53,7 +53,7 @@ describe('openai/client', () => {
     });
 
     it('should throw if OPENAI_API_KEY is not set', () => {
-      process.env.OPENAI_API_KEY = undefined;
+      delete process.env.OPENAI_API_KEY;
 
       expect(() => validateApiKey()).toThrow('OPENAI_API_KEY');
     });
