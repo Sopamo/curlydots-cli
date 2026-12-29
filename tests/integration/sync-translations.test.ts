@@ -272,4 +272,235 @@ describe('integration/sync-translations', () => {
       (postCall?.init?.headers as Record<string, string> | undefined)?.['Idempotency-Key'],
     ).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
+
+  it('syncs a JSON catalog with --parser json', async () => {
+    const tempRepo = await mkdtemp(join(tmpdir(), 'curlydots-sync-json-'));
+    try {
+      await mkdir(join(tempRepo, 'locales'), { recursive: true });
+      await writeFile(
+        join(tempRepo, 'locales/en.json'),
+        JSON.stringify({ greeting: { hello: 'Hello' }, save: 'Save' }),
+      );
+
+      const { runTranslationsSync } = await import('../../src/commands/translations/sync');
+      spyOn(globalLogger, 'info').mockImplementation(() => {});
+
+      await runTranslationsSync([
+        '--team',
+        'team-a',
+        '--project',
+        'project-a',
+        '--repo',
+        tempRepo,
+        '--translations-dir',
+        'locales',
+        '--source',
+        'en',
+        '--parser',
+        'json',
+        '--api-host',
+        'https://curlydots.com/api',
+        '--api-token',
+        'token-abc',
+      ]);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const body = JSON.parse((fetchCalls[0]?.init?.body as string) ?? '{}') as {
+        keys?: Array<{ key: string; default_value: string }>;
+      };
+      expect(body.keys?.map(({ key, default_value }) => [key, default_value])).toEqual([
+        ['greeting.hello', 'Hello'],
+        ['save', 'Save'],
+      ]);
+      expect(process.exitCode).toBe(0);
+    } finally {
+      await rm(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('syncs valid files and exits non-zero when a node-module file fails to parse', async () => {
+    const tempRepo = await mkdtemp(join(tmpdir(), 'curlydots-sync-partial-'));
+    try {
+      await mkdir(join(tempRepo, 'translations/en'), { recursive: true });
+      await writeFile(join(tempRepo, 'translations/en/good.js'), `module.exports = { ok: 'OK' };`);
+      await writeFile(
+        join(tempRepo, 'translations/en/broken.js'),
+        `module.exports = { bad: unclosed( ;`,
+      );
+
+      const { runTranslationsSync } = await import('../../src/commands/translations/sync');
+      const errorSpy = spyOn(globalLogger, 'error').mockImplementation(() => {});
+      const infoSpy = spyOn(globalLogger, 'info').mockImplementation(() => {});
+      spyOn(console, 'error').mockImplementation(() => {});
+
+      await runTranslationsSync([
+        '--team',
+        'team-a',
+        '--project',
+        'project-a',
+        '--repo',
+        tempRepo,
+        '--translations-dir',
+        'translations',
+        '--source',
+        'en',
+        '--parser',
+        'node-module',
+        '--api-host',
+        'https://curlydots.com/api',
+        '--api-token',
+        'token-abc',
+      ]);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const body = JSON.parse((fetchCalls[0]?.init?.body as string) ?? '{}') as {
+        keys?: Array<{ key: string; default_value: string }>;
+      };
+      expect(body.keys?.map(({ key, default_value }) => [key, default_value])).toEqual([
+        ['good.ok', 'OK'],
+      ]);
+      expect(infoSpy).toHaveBeenCalledWith(expect.stringContaining('Translation sync started:'));
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('broken.js'));
+      expect(process.exitCode).toBe(1);
+    } finally {
+      await rm(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('fails with exit code 1 when a JSON catalog is malformed', async () => {
+    const tempRepo = await mkdtemp(join(tmpdir(), 'curlydots-sync-bad-json-'));
+    try {
+      await mkdir(join(tempRepo, 'locales'), { recursive: true });
+      await writeFile(join(tempRepo, 'locales/en.json'), '{ invalid json');
+
+      const { runTranslationsSync } = await import('../../src/commands/translations/sync');
+      const errorSpy = spyOn(globalLogger, 'error').mockImplementation(() => {});
+
+      await runTranslationsSync([
+        '--team',
+        'team-a',
+        '--project',
+        'project-a',
+        '--repo',
+        tempRepo,
+        '--translations-dir',
+        'locales',
+        '--source',
+        'en',
+        '--parser',
+        'json',
+        '--api-host',
+        'https://curlydots.com/api',
+        '--api-token',
+        'token-abc',
+      ]);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Sync failed:'));
+      expect(process.exitCode).toBe(1);
+    } finally {
+      await rm(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('fails with exit code 1 when credentials are missing', async () => {
+    const { runTranslationsSync } = await import('../../src/commands/translations/sync');
+    const translationKeysModule = await import('../../src/services/api/translation-keys');
+    spyOn(translationKeysModule, 'resolveAuthToken').mockResolvedValue(null);
+    const errorSpy = spyOn(globalLogger, 'error').mockImplementation(() => {});
+
+    await runTranslationsSync([
+      '--team',
+      'team-a',
+      '--project',
+      'project-a',
+      '--repo',
+      TEST_REPO,
+      '--translations-dir',
+      'translations',
+      '--source',
+      'en',
+      '--api-host',
+      'https://curlydots.com/api',
+    ]);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith(
+      'Missing API token. Run "curlydots auth login" or pass --api-token.',
+    );
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('reports authentication failure on HTTP 401', async () => {
+    globalThis.fetch = mock(async () => {
+      return new Response(JSON.stringify({ message: 'Unauthenticated.' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as unknown as typeof fetch;
+
+    const { runTranslationsSync } = await import('../../src/commands/translations/sync');
+    const errorSpy = spyOn(globalLogger, 'error').mockImplementation(() => {});
+    const infoSpy = spyOn(globalLogger, 'info').mockImplementation(() => {});
+
+    await runTranslationsSync([
+      '--team',
+      'team-a',
+      '--project',
+      'project-a',
+      '--repo',
+      TEST_REPO,
+      '--translations-dir',
+      'translations',
+      '--source',
+      'en',
+      '--api-host',
+      'https://curlydots.com/api',
+      '--api-token',
+      'invalid-token',
+    ]);
+
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Authentication failed:'));
+    expect(infoSpy).toHaveBeenCalledWith(
+      'Run "curlydots auth login" or pass --api-token to authenticate.',
+    );
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('reports request failure on HTTP 409 idempotency conflict', async () => {
+    globalThis.fetch = mock(async () => {
+      return new Response(
+        JSON.stringify({ message: 'Idempotency key was already used with a different payload.' }),
+        {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      );
+    }) as unknown as typeof fetch;
+
+    const { runTranslationsSync } = await import('../../src/commands/translations/sync');
+    const errorSpy = spyOn(globalLogger, 'error').mockImplementation(() => {});
+
+    await runTranslationsSync([
+      '--team',
+      'team-a',
+      '--project',
+      'project-a',
+      '--repo',
+      TEST_REPO,
+      '--translations-dir',
+      'translations',
+      '--source',
+      'en',
+      '--api-host',
+      'https://curlydots.com/api',
+      '--api-token',
+      'token-abc',
+      '--idempotency-key',
+      'conflict-key-123',
+    ]);
+
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Request failed:'));
+    expect(process.exitCode).toBe(1);
+  });
 });

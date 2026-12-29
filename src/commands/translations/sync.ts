@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { loadCliConfig } from '../../config/cli-config';
-import { getParser } from '../../parsers';
+import { getParser, type ParserExportError } from '../../parsers';
 import { loadParserFromFile } from '../../parsers/parser-file-loader';
 import { resolveAuthToken } from '../../services/api/translation-keys';
 import { startTranslationSyncRun } from '../../services/api/translation-sync-runs';
@@ -10,7 +10,7 @@ import { HttpClient, HttpClientError } from '../../services/http/client';
 import { buildTranslationSyncPayloads } from '../../services/translation-sync/payload-builder';
 import { configStore } from '../../stores';
 import { globalLogger } from '../../utils/logger';
-import { type SyncArgs, parseSyncArgs, printSyncHelp, validateSyncArgs } from './sync-args';
+import { parseSyncArgs, printSyncHelp, type SyncArgs, validateSyncArgs } from './sync-args';
 
 export async function runTranslationsSync(args: string[]): Promise<void> {
   let parsedArgs: SyncArgs;
@@ -94,7 +94,12 @@ export async function runTranslationsSync(args: string[]): Promise<void> {
     });
 
     const languageDir = resolve(resolvedPath, parsedArgs.translationsDir, parsedArgs.source);
-    const sourceKeys = await parser.export(languageDir);
+    const parseErrors: ParserExportError[] = [];
+    const sourceKeys = await parser.export(languageDir, {
+      onError: (parseError) => {
+        parseErrors.push(parseError);
+      },
+    });
     const entries: Array<{ key: string; sourceValue: string }> = [];
     const emptyKeys: string[] = [];
     for (const [key, sourceValue] of sourceKeys) {
@@ -112,6 +117,13 @@ export async function runTranslationsSync(args: string[]): Promise<void> {
     }
 
     if (entries.length === 0) {
+      if (parseErrors.length > 0) {
+        globalLogger.error(
+          `Failed to parse ${parseErrors.length} translation file(s): ${parseErrors.map((item) => item.filePath).join(', ')}`,
+        );
+        process.exitCode = 1;
+        return;
+      }
       globalLogger.warn('No translation keys with a non-empty value to sync.');
       return;
     }
@@ -133,6 +145,13 @@ export async function runTranslationsSync(args: string[]): Promise<void> {
     globalLogger.info(
       `Translation sync started: ${result.run_id} (${result.status}). Imported ${result.imported_keys_count} keys, queued ${result.queued_batches_count} batches.`,
     );
+
+    if (parseErrors.length > 0) {
+      globalLogger.error(
+        `Completed partial sync, but failed to parse ${parseErrors.length} translation file(s): ${parseErrors.map((item) => item.filePath).join(', ')}`,
+      );
+      process.exitCode = 1;
+    }
   } catch (error) {
     if (error instanceof HttpClientError) {
       const prefix =

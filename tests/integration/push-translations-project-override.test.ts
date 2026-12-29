@@ -275,7 +275,7 @@ describe('integration/push-translations-project-override', () => {
         join(globalConfigurationDirectory, 'config.json'),
         JSON.stringify({
           schemaVersion: 1,
-          apiEndpoint: 'http://127.0.0.1:9/api',
+          apiEndpoint: `http://127.0.0.1:${server.port}/api`,
           frontendUrl: 'http://127.0.0.1:9',
         }),
       );
@@ -311,7 +311,6 @@ describe('integration/push-translations-project-override', () => {
         join(configurationDirectory, 'config.json'),
         JSON.stringify({
           schemaVersion: 1,
-          apiEndpoint: `http://127.0.0.1:${server.port}/api`,
           frontendUrl: `http://127.0.0.1:${server.port}`,
           debug: false,
         }),

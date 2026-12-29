@@ -138,13 +138,39 @@ describe('commands/translations/sync-args', () => {
     expect(() => parseSyncArgs([...REQUIRED_ARGS, 'unexpected'])).toThrow();
   });
 
-  it('rejects an empty or oversized idempotency key', () => {
+  it('rejects an empty, oversized, or non-header-safe idempotency key', () => {
     const empty = parseSyncArgs([...REQUIRED_ARGS, '--idempotency-key=']);
     const whitespace = parseSyncArgs([...REQUIRED_ARGS, '--idempotency-key', '   ']);
     const oversized = parseSyncArgs([...REQUIRED_ARGS, '--idempotency-key', 'a'.repeat(256)]);
+    const withNewline = parseSyncArgs([...REQUIRED_ARGS, '--idempotency-key', 'abc\r\ndef']);
+    const withNonAscii = parseSyncArgs([...REQUIRED_ARGS, '--idempotency-key', 'key-ü']);
 
     expect(validateSyncArgs(empty)).toContain('Missing required value for --idempotency-key');
     expect(validateSyncArgs(whitespace)).toContain('Missing required value for --idempotency-key');
     expect(validateSyncArgs(oversized)).toContain('Idempotency key must not exceed 255 characters');
+    expect(validateSyncArgs(withNewline)).toContain(
+      'Idempotency key must contain only printable ASCII characters',
+    );
+    expect(validateSyncArgs(withNonAscii)).toContain(
+      'Idempotency key must contain only printable ASCII characters',
+    );
+  });
+
+  it('validates an absolute translations directory path consistently', () => {
+    const absoluteTranslationsDir = join(TEST_REPO, 'translations');
+    const args = parseSyncArgs([
+      '--team',
+      'team-a',
+      '--project',
+      'project-a',
+      '--repo',
+      TEST_REPO,
+      '--translations-dir',
+      absoluteTranslationsDir,
+      '--source',
+      'en',
+    ]);
+
+    expect(validateSyncArgs(args)).toEqual([]);
   });
 });

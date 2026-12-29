@@ -67,4 +67,32 @@ describe('contract/translation-sync-runs', () => {
       },
     ]);
   });
+
+  it('throws when the server returns an invalid sync run response shape', async () => {
+    const { startTranslationSyncRun } = await import(
+      '../../src/services/api/translation-sync-runs'
+    );
+
+    class MalformedClient extends HttpClient {
+      constructor() {
+        super({ baseUrl: 'https://curlydots.com', timeout: 1000, retries: 0 });
+      }
+
+      override async post<T>(): Promise<T> {
+        return { data: {} } as T;
+      }
+    }
+
+    await expect(
+      startTranslationSyncRun(
+        new MalformedClient(),
+        'team-a',
+        'project-a',
+        'token-abc',
+        'en',
+        [{ key: 'generic.save', default_value: 'Save' }],
+        'github-job-123',
+      ),
+    ).rejects.toThrow('Invalid translation sync run response from server.');
+  });
 });

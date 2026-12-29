@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { getAvailableParsers, getParser } from '../../parsers';
 
@@ -85,7 +85,7 @@ export function validateSyncArgs(args: SyncArgs): string[] {
   if (!args.translationsDir) {
     errors.push('Missing required option: --translations-dir');
   } else if (args.repoPath) {
-    const translationsPath = join(resolve(args.repoPath), args.translationsDir);
+    const translationsPath = resolve(args.repoPath, args.translationsDir);
     if (!existsSync(translationsPath)) {
       errors.push(`Translations directory not found: ${translationsPath}`);
     }
@@ -110,6 +110,8 @@ export function validateSyncArgs(args: SyncArgs): string[] {
       errors.push('Missing required value for --idempotency-key');
     } else if (idempotencyKey.length > 255) {
       errors.push('Idempotency key must not exceed 255 characters');
+    } else if (!/^[\x20-\x7E]+$/.test(idempotencyKey)) {
+      errors.push('Idempotency key must contain only printable ASCII characters');
     }
   }
 
