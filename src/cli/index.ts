@@ -6,6 +6,7 @@ import { runExtract } from '../commands/extract';
 import { importCommand } from '../commands/import';
 import { printProjectsHelp, projectsCommand } from '../commands/projects';
 import { translateCommand } from '../commands/translate';
+import { runTranslationsInitialImport } from '../commands/translations/initial-import';
 import { runTranslationsPush } from '../commands/translations/push';
 import { runTranslationsStatus } from '../commands/translations/status';
 import { runTranslationsSync } from '../commands/translations/sync';
@@ -65,6 +66,7 @@ const commandMap: Record<string, CommandHandler> = {
   'auth login': async (args) => authLoginCommand(args),
   'auth logout': async (args) => authLogoutCommand(args),
   'auth status': async (args) => authStatusCommand(args),
+  'translations initial-import': async (args) => runTranslationsInitialImport(args),
   'translations push': async (args) => runTranslationsPush(args),
   'translations sync': async (args) => runTranslationsSync(args),
   'translations status': async (args) => runTranslationsStatus(args),
@@ -96,6 +98,7 @@ Commands:
   auth logout            Remove stored credentials locally
   auth status            Display stored authentication info
   projects               List available projects
+  translations initial-import  One-time onboarding import of existing translations
   translations push      Push translation payload to backend
   translations sync      Sync default-language keys with backend
   translations status    Check translation push status

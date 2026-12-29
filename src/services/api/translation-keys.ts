@@ -101,4 +101,114 @@ export async function uploadTranslationKeys(
   return { uploaded, batches };
 }
 
+export interface InitialImportEntryPayload {
+  translationKey: string;
+  sourceValue: string;
+  codeContext?: TranslationKeyPayload['codeContext'];
+  translations?: Record<string, string>;
+}
+
+export interface InitialImportBatchResponse {
+  data: {
+    accepted_keys: number;
+    skipped_keys: number;
+    imported_translations: number;
+    skipped_translations: number;
+    missing_translations: number;
+    ignored_languages?: string[];
+    analysis_dispatched: boolean;
+  };
+}
+
+export interface InitialImportResult {
+  uploaded: number;
+  batches: number;
+  acceptedKeys: number;
+  skippedKeys: number;
+  importedTranslations: number;
+  skippedTranslations: number;
+  missingTranslations: number;
+  ignoredLanguages: string[];
+  analysisDispatched: boolean;
+}
+
+export async function uploadInitialImport(
+  client: HttpClient,
+  projectUuid: string,
+  token: string,
+  sourceLanguage: string,
+  entries: InitialImportEntryPayload[],
+  batchSize = 100,
+  onProgress?: UploadProgressCallback,
+): Promise<InitialImportResult> {
+  const seenKeys = new Set<string>();
+  const uniqueEntries: InitialImportEntryPayload[] = [];
+  for (const entry of entries) {
+    if (seenKeys.has(entry.translationKey)) {
+      continue;
+    }
+    seenKeys.add(entry.translationKey);
+    uniqueEntries.push(entry);
+  }
+
+  let uploaded = 0;
+  let batches = 0;
+  let acceptedKeys = 0;
+  let skippedKeys = 0;
+  let importedTranslations = 0;
+  let skippedTranslations = 0;
+  let missingTranslations = 0;
+  const ignoredLanguages = new Set<string>();
+  let analysisDispatched = false;
+  const importId = crypto.randomUUID();
+  const totalBatch = uniqueEntries.length === 0 ? 0 : Math.ceil(uniqueEntries.length / batchSize);
+
+  for (let i = 0; i < uniqueEntries.length; i += batchSize) {
+    const batch = uniqueEntries.slice(i, i + batchSize);
+    const currentBatch = batches + 1;
+    const response = await client.post<InitialImportBatchResponse>(
+      `/api/projects/${projectUuid}/translations/initial-import`,
+      {
+        source_language: sourceLanguage,
+        entries: batch,
+        current_batch: currentBatch,
+        total_batch: totalBatch,
+        import_id: importId,
+      },
+      { token },
+    );
+
+    acceptedKeys += response.data.accepted_keys;
+    skippedKeys += response.data.skipped_keys;
+    importedTranslations += response.data.imported_translations;
+    skippedTranslations += response.data.skipped_translations;
+    missingTranslations += response.data.missing_translations;
+    for (const lang of response.data.ignored_languages ?? []) {
+      ignoredLanguages.add(lang);
+    }
+    analysisDispatched = analysisDispatched || response.data.analysis_dispatched;
+
+    uploaded += batch.length;
+    batches += 1;
+    onProgress?.({
+      batch: currentBatch,
+      totalBatches: totalBatch,
+      uploaded,
+      total: uniqueEntries.length,
+    });
+  }
+
+  return {
+    uploaded,
+    batches,
+    acceptedKeys,
+    skippedKeys,
+    importedTranslations,
+    skippedTranslations,
+    missingTranslations,
+    ignoredLanguages: Array.from(ignoredLanguages).sort(),
+    analysisDispatched,
+  };
+}
+
 import type { CliConfig } from '../../config/cli-config';
