@@ -63,6 +63,7 @@ curlydots <command> [options]
 | `auth login` | Browser-based authentication flow with long polling |
 | `auth status` | Display authentication status, expiry, and token source |
 | `auth logout` | Revoke current token and clear secure storage |
+| `translations initial-import` | One-time onboarding import of existing source and target translations with glossary generation and quality checks |
 | `translations push` | Push translation JSON payload with context to backend |
 | `translations sync` | Sync the full default-language key set with CurlyDots |
 | `translations status` | Check status of a push request |
@@ -182,6 +183,38 @@ When no custom settings are provided, the CLI follows the normal login flow.
 Using an API token (`CURLYDOTS_TOKEN` or `.curlydots/auth.json`)? You only see the projects that token is allowed to touch. If there is just one, the CLI reminds you to sign in normally so you can switch between multiple projects.
 
 Need a refresher on the available sub-commands? Run `curlydots projects --help` to show the projects picker instructions or `curlydots auth --help` to view the auth namespace commands.
+
+---
+
+## Initial Import Command (Existing Projects)
+
+One-time onboarding command for repositories that already contain target-language translations. It imports source keys and existing translations without overwriting stored wording, generates a project glossary from your established terminology, runs deterministic and high-impact AI quality checks on the imported translations, and auto-translates any remaining missing keys.
+
+> Use `translations initial-import` once during onboarding. For day-to-day updates and CI, use `curlydots translations push`.
+
+```bash
+curlydots translations initial-import \
+  --repo . \
+  --translations-dir src/locales \
+  --source en \
+  --parser json
+```
+
+### Options
+
+| Option | Short | Default | Description |
+|--------|-------|---------|-------------|
+| `--project <uuid>` | | Selected project | Project UUID override |
+| `--repo <path>` | | *(required)* | Root path of the repository to scan |
+| `--translations-dir <path>` | `-d` | *(required)* | Path inside `--repo` where translation files live (repeatable, supports globs) |
+| `--source <lang>` | `-s` | *(required)* | Source language code/folder (e.g. `en`) |
+| `--targets <langs>` | `-t` | Auto-discovered | Comma-separated target language codes (e.g. `de,fr`) |
+| `--parser <name>` | `-p` | `node-module` | Parser matching your translation file format (e.g. `json`, `node-module`) |
+| `--parser-file <path>` | | | Load a custom parser module from file (`.js`/`.ts`) |
+| `--extensions <list>` | `-e` | All files | File extensions to search for code context |
+| `--api-host <url>` | | Configured endpoint | API host override |
+| `--api-token <token>` | | Stored auth | API token override |
+| `--batch-size <n>` | | `100` | Upload batch size (`1–500`) |
 
 ---
 
