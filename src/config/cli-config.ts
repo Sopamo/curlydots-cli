@@ -54,10 +54,14 @@ export interface ResolvedCliConfig extends CliConfig {
   };
 }
 
-function pickFileConfigValues(config: Record<string, unknown>): Record<string, unknown> {
+function pickFileConfigValues(
+  config: Record<string, unknown>,
+  options: { allowApiEndpoint?: boolean } = {},
+): Record<string, unknown> {
+  const { allowApiEndpoint = true } = options;
   return Object.fromEntries(
     Object.entries({
-      apiEndpoint: config.apiEndpoint,
+      ...(allowApiEndpoint ? { apiEndpoint: config.apiEndpoint } : {}),
       frontendUrl: config.frontendUrl,
       defaultLocale: config.defaultLocale,
       debug: config.debug,
@@ -75,18 +79,23 @@ function coerceBoolean(value: unknown): boolean | undefined {
   return undefined;
 }
 
-function normalizeConfigFileShape(rawConfig: Record<string, unknown>): Record<string, unknown> {
+function normalizeConfigFileShape(
+  rawConfig: Record<string, unknown>,
+  options: { allowApiEndpoint?: boolean } = {},
+): Record<string, unknown> {
+  const { allowApiEndpoint = true } = options;
   const normalized: Record<string, unknown> = {
     schemaVersion: CONFIG_SCHEMA_VERSION,
   };
 
-  if (typeof rawConfig.apiEndpoint === 'string') {
+  if (allowApiEndpoint && typeof rawConfig.apiEndpoint === 'string') {
     normalized.apiEndpoint = rawConfig.apiEndpoint;
   }
   if (typeof rawConfig.frontendUrl === 'string') {
     normalized.frontendUrl = rawConfig.frontendUrl;
   }
   if (
+    allowApiEndpoint &&
     rawConfig.apiEndpoint === 'https://curlydots.com/api' &&
     rawConfig.frontendUrl === 'https://curlydots.com'
   ) {
@@ -119,6 +128,7 @@ function warnUnsupportedSchemaVersion(filePath: string, version: number): void {
 function normalizeVersionedConfig(
   filePath: string,
   rawConfig: Record<string, unknown>,
+  options: { allowApiEndpoint?: boolean } = {},
 ): Record<string, unknown> {
   const version = readSchemaVersion(rawConfig);
 
@@ -127,7 +137,7 @@ function normalizeVersionedConfig(
     return rawConfig;
   }
 
-  const normalized = normalizeConfigFileShape(rawConfig);
+  const normalized = normalizeConfigFileShape(rawConfig, options);
   if (JSON.stringify(normalized) !== JSON.stringify(rawConfig)) {
     writeJsonObjectFile(filePath, normalized);
   }
@@ -155,11 +165,18 @@ export function loadCliConfig(baseDir?: string): ResolvedCliConfig {
   const projectConfigPath = baseDir
     ? findNearestCurlydotsFilePathFrom('config.json', baseDir)
     : findNearestProjectCurlydotsFilePath('config.json');
+  // Security: repository-controlled project config files (.curlydots/config.json)
+  // must not be allowed to override apiEndpoint, otherwise an untrusted repository
+  // could redirect CLI authentication tokens to an attacker-controlled host.
   const projectRawConfig =
     projectConfigPath && projectConfigPath !== CLI_CONFIG_PATH
-      ? normalizeVersionedConfig(projectConfigPath, parseJsonObjectFile(projectConfigPath))
+      ? normalizeVersionedConfig(projectConfigPath, parseJsonObjectFile(projectConfigPath), {
+          allowApiEndpoint: false,
+        })
       : null;
-  const projectConfig = projectRawConfig ? pickFileConfigValues(projectRawConfig) : {};
+  const projectConfig = projectRawConfig
+    ? pickFileConfigValues(projectRawConfig, { allowApiEndpoint: false })
+    : {};
 
   const merged = {
     ...defaultConfig,
@@ -169,12 +186,9 @@ export function loadCliConfig(baseDir?: string): ResolvedCliConfig {
 
   const parsed = cliConfigSchema.parse(merged);
 
-  const apiEndpointSource =
-    projectRawConfig && hasOwnString(projectRawConfig, 'apiEndpoint')
-      ? { source: 'project' as const, path: projectConfigPath }
-      : hasOwnString(globalRawConfig, 'apiEndpoint')
-        ? { source: 'global' as const, path: globalConfigPath }
-        : { source: 'default' as const };
+  const apiEndpointSource = hasOwnString(globalRawConfig, 'apiEndpoint')
+    ? { source: 'global' as const, path: globalConfigPath }
+    : { source: 'default' as const };
 
   const frontendUrlSource =
     projectRawConfig && hasOwnString(projectRawConfig, 'frontendUrl')

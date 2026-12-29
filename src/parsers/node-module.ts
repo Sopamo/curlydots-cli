@@ -7,7 +7,7 @@
 
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { Parser, ParserImportResult } from '../types';
+import type { Parser, ParserExportOptions, ParserImportResult } from '../types';
 import { listFilesRespectingGitIgnore } from '../utils/git-aware-files';
 
 /**
@@ -127,7 +127,7 @@ function formatAsModule(obj: Record<string, unknown>): string {
 export const nodeModuleParser: Parser = {
   name: 'node-module',
 
-  async export(langDir: string): Promise<Map<string, string>> {
+  async export(langDir: string, options?: ParserExportOptions): Promise<Map<string, string>> {
     const result = new Map<string, string>();
 
     // Check if directory exists
@@ -157,6 +157,7 @@ export const nodeModuleParser: Parser = {
         }
       } catch (error) {
         console.error(`Warning: Failed to parse ${filePath}:`, error);
+        options?.onError?.({ filePath, error });
       }
     }
 

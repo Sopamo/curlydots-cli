@@ -522,6 +522,16 @@ export interface ParserImportResult {
  * - CSV parsing (handled by csv-reader service)
  * - Comparing translations (handled by analyzer service)
  */
+export interface ParserExportError {
+  filePath: string;
+  error: unknown;
+}
+
+export interface ParserExportOptions {
+  /** Optional callback invoked when an individual file fails to parse during export */
+  onError?: (error: ParserExportError) => void;
+}
+
 export interface Parser {
   /** Unique parser identifier (e.g., "node-module") */
   name: string;
@@ -536,6 +546,7 @@ export interface Parser {
    * be returned as name.
    *
    * @param langDir - Absolute path to language directory (e.g., "/project/translations/en")
+   * @param options - Optional export options (e.g., per-file error callback)
    * @returns Map of dot-notation full lookup key paths to translation values
    *
    * @example
@@ -543,7 +554,7 @@ export interface Parser {
    * const map = await parser.export("/project/translations/en");
    * map.get("generic.welcome") // => "Hello"
    */
-  export(langDir: string): Promise<Map<string, string>>;
+  export(langDir: string, options?: ParserExportOptions): Promise<Map<string, string>>;
 
   /**
    * Import translations to files (write operation)

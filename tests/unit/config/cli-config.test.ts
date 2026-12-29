@@ -250,12 +250,12 @@ describe('config/cli-config', () => {
     const { loadCliConfig } = await importFreshCliConfigModule();
     const config = loadCliConfig();
 
-    expect(config.apiEndpoint).toBe('https://from-project.example/api');
+    expect(config.apiEndpoint).toBe('https://from-config.example/api');
     expect(config.frontendUrl).toBe('https://frontend-project.example');
     expect(config.debug).toBe(false);
     expect(config.timeout).toBe(30_000);
     expect(config.retries).toBe(3);
-    expect(config.sources.apiEndpoint).toEqual({ source: 'project', path: projectConfigPath });
+    expect(config.sources.apiEndpoint).toEqual({ source: 'global', path: globalConfigPath });
     expect(config.sources.frontendUrl).toEqual({ source: 'project', path: projectConfigPath });
     expect(config.sources.debug).toEqual({ source: 'project', path: projectConfigPath });
   });
@@ -341,10 +341,10 @@ describe('config/cli-config', () => {
     const { loadCliConfig } = await importFreshCliConfigModule();
     const config = loadCliConfig(explicitBaseDir);
 
-    expect(config.apiEndpoint).toBe('https://from-explicit.example/api');
+    expect(config.apiEndpoint).toBe('https://from-global.example/api');
     expect(config.frontendUrl).toBe('https://frontend-explicit.example');
     expect(config.debug).toBe(true);
-    expect(config.sources.apiEndpoint).toEqual({ source: 'project', path: projectConfigPath });
+    expect(config.sources.apiEndpoint).toEqual({ source: 'global', path: globalConfigPath });
   });
 
   it('reports project and global config sources for resolved values', async () => {

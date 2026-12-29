@@ -4,7 +4,13 @@ import type { Parser } from '../types';
 import { applyCatalogValues, indexCatalog } from './json-catalog.mjs';
 
 async function readCatalog(file: string): Promise<Record<string, unknown>> {
-  return JSON.parse(await readFile(file, 'utf8'));
+  const raw = await readFile(file, 'utf8');
+  try {
+    return JSON.parse(raw);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to parse JSON catalog ${file}: ${message}`);
+  }
 }
 
 export const jsonParser: Parser = {

@@ -64,6 +64,7 @@ curlydots <command> [options]
 | `auth status` | Display authentication status, expiry, and token source |
 | `auth logout` | Revoke current token and clear secure storage |
 | `translations push` | Push translation JSON payload with context to backend |
+| `translations sync` | Sync the full default-language key set with Curlydots |
 | `translations status` | Check status of a push request |
 | `extract` | Find missing translations with code context and export to CSV |
 | `translate` | Translate a CSV file using AI (OpenAI) |
@@ -123,8 +124,10 @@ Both files support global and per-project locations:
 - Global: `~/.curlydots/config.json`, `~/.curlydots/auth.json`
 - Project override: `<project>/.curlydots/config.json`, `<project>/.curlydots/auth.json`
 
-Project files override global files when both exist.
+Project files override global files when both exist, except for `apiEndpoint`.
 Project lookup only walks inside the current git project boundary.
+
+> **Security note (`apiEndpoint`):** `apiEndpoint` is only honored from the global `~/.curlydots/config.json` (or an explicit `--api-host` CLI flag) and is ignored/removed in per-project `<project>/.curlydots/config.json`. Because project config files live inside a repository, allowing them to override the API host would let an untrusted repository redirect CLI authentication tokens (`CURLYDOTS_TOKEN`, `auth.json`, or browser sessions) to an attacker-controlled server.
 
 On first run, the CLI will create global template files automatically if they do not exist.
 Each file includes a `schemaVersion` so the CLI can detect outdated/newer config formats.

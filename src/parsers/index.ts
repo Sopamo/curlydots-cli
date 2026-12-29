@@ -43,8 +43,8 @@ export function clearParsers(): void {
   parsers.clear();
 }
 
-// Re-export Parser type for convenience
-export type { Parser } from '../types';
+// Re-export Parser types for convenience
+export type { Parser, ParserExportError, ParserExportOptions } from '../types';
 
 // Import and register built-in parsers
 import { jsonParser } from './json';
