@@ -397,6 +397,7 @@ describe('integration/sync-translations', () => {
 
       expect(fetchMock).not.toHaveBeenCalled();
       expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Sync failed:'));
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('en.json'));
       expect(process.exitCode).toBe(1);
     } finally {
       await rm(tempRepo, { recursive: true, force: true });
