@@ -1,507 +1,344 @@
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { globalLogger } from '../../src/utils/logger';
+import { dirname, join } from 'node:path';
+import { runTranslationsSync } from '../../src/commands/translations/sync';
+import * as translationKeys from '../../src/services/api/translation-keys';
+import { uploadSource } from '../../src/services/source-upload/upload';
+import { fakeSourceServer } from '../support/source-server';
 
-const TEST_REPO = join(import.meta.dir, '../fixtures/sample-repo');
-type FetchArgs = Parameters<typeof fetch>;
+const environmentNames = [
+  'CURLYDOTS_TOKEN',
+  'CURLYDOTS_SOURCE_BRANCH',
+  'GITHUB_ACTIONS',
+  'GITHUB_HEAD_REF',
+];
 
 describe('integration/sync-translations', () => {
   const originalFetch = globalThis.fetch;
-  const originalCurlydotsToken = process.env.CURLYDOTS_TOKEN;
-  const fetchCalls: Array<{ input: FetchArgs[0]; init?: FetchArgs[1] }> = [];
-  const fetchMock = mock(async (...args: FetchArgs) => {
-    const [input, init] = args;
-    fetchCalls.push({ input, init });
+  const originalEnvironment = Object.fromEntries(
+    environmentNames.map((name) => [name, process.env[name]]),
+  );
+  let repo = '';
+  let output = '';
+  let spies: Array<{ mockRestore: () => void }> = [];
 
-    return new Response(
-      JSON.stringify({
-        data: {
-          run_id: 'run-123',
-          status: 'processing',
-          imported_keys_count: 4,
-          queued_batches_count: 2,
-        },
-      }),
-      {
-        status: 202,
-        headers: { 'Content-Type': 'application/json' },
-      },
+  beforeEach(async () => {
+    repo = await mkdtemp(join(tmpdir(), 'curlydots-sync-'));
+    output = '';
+    const record = (...parts: unknown[]) => {
+      output += `${parts.join(' ')}\n`;
+    };
+    spies = (['log', 'warn', 'error'] as const).map((name) =>
+      spyOn(console, name).mockImplementation(record),
     );
-  });
-
-  beforeEach(() => {
-    fetchCalls.length = 0;
-    fetchMock.mockClear();
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    Reflect.deleteProperty(process.env, 'CURLYDOTS_TOKEN');
+    for (const name of environmentNames) Reflect.deleteProperty(process.env, name);
     process.exitCode = 0;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    for (const spy of spies) spy.mockRestore();
     globalThis.fetch = originalFetch;
-    if (originalCurlydotsToken === undefined) {
-      Reflect.deleteProperty(process.env, 'CURLYDOTS_TOKEN');
-    } else {
-      process.env.CURLYDOTS_TOKEN = originalCurlydotsToken;
+    for (const [name, value] of Object.entries(originalEnvironment)) {
+      if (value === undefined) Reflect.deleteProperty(process.env, name);
+      else process.env[name] = value;
     }
     process.exitCode = 0;
-    mock.restore();
+    await rm(repo, { recursive: true, force: true });
   });
 
-  it('syncs the full default-language key set with an explicit idempotency key', async () => {
-    const { runTranslationsSync } = await import('../../src/commands/translations/sync');
-    const infoSpy = spyOn(globalLogger, 'info').mockImplementation(() => {});
+  async function write(file: string, content: string): Promise<void> {
+    await mkdir(dirname(join(repo, file)), { recursive: true });
+    await writeFile(join(repo, file), content);
+  }
 
+  async function sync(server: ReturnType<typeof fakeSourceServer>, ...flags: string[]) {
+    globalThis.fetch = server.fetch;
     await runTranslationsSync([
-      '--team',
-      'team-a',
-      '--project',
-      'project-a',
-      '--repo',
-      TEST_REPO,
-      '--translations-dir',
-      'translations',
-      '--source',
-      'en',
-      '--parser',
-      'node-module',
-      '--api-host',
-      'https://curlydots.com/api',
-      '--api-token',
-      'token-abc',
-      '--idempotency-key',
-      '12de834a-8bd7-4fa2-92ed-2a59e27e1f98',
+      ...['--team', 'team-a', '--project', 'project-a', '--repo', repo, '--source', 'en'],
+      ...['--api-host', 'https://curlydots.com/api', ...flags],
     ]);
+  }
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [postCall] = fetchCalls;
-    expect(postCall?.input.toString()).toContain(
-      '/api/teams/team-a/projects/project-a/translation-sync-runs',
+  const saved = (configuration: Record<string, unknown> = {}) => ({
+    configuration: {
+      source_paths: ['app/locales', 'admin/locales'],
+      parser: 'json',
+      ...configuration,
+    },
+  });
+
+  it('reads the saved paths with the saved parser in a full sync', async () => {
+    await write('app/locales/en.json', '{ "a": "A" }');
+    await write('admin/locales/en.json', '{ "b": "B" }');
+    await write('elsewhere/en.json', '{ "c": "C" }');
+    await write('app/view.vue', '{{ $t("a") }}');
+    await write('app/view.ts', "t('a')");
+    const server = fakeSourceServer(saved({ extensions: ['.vue'] }));
+
+    await sync(server, '--api-token', 'token-abc');
+
+    expect(new URL(server.requests[0]?.url ?? '').pathname).toBe(
+      '/api/teams/team-a/projects/project-a/source-ingestion',
     );
-    expect(postCall?.init?.method).toBe('POST');
-    expect(
-      (postCall?.init?.headers as Record<string, string> | undefined)?.['Idempotency-Key'],
-    ).toBe('12de834a-8bd7-4fa2-92ed-2a59e27e1f98');
-
-    const body = JSON.parse((postCall?.init?.body as string) ?? '{}') as {
-      source_language?: string;
-      keys?: Array<Record<string, unknown>>;
-    };
-
-    expect(body.source_language).toBe('en');
-    expect(Array.isArray(body.keys)).toBe(true);
-    expect(body.keys?.length).toBeGreaterThan(0);
-    expect(body.keys?.some((key) => key.key === 'generic.back')).toBe(true);
-    expect(body.keys?.some((key) => key.key === 'generic.save')).toBe(true);
-
-    const saveKey = body.keys?.find((key) => key.key === 'generic.save');
-    expect(saveKey?.default_value).toBe('Save');
-    expect(typeof saveKey?.context).toBe('string');
-    expect(infoSpy).toHaveBeenCalledWith(
-      'Translation sync started: run-123 (processing). Imported 4 keys, queued 2 batches.',
-    );
+    expect(server.starts[0]).toMatchObject({
+      command: 'sync_full',
+      paths: [
+        { path: 'app/locales', files: ['app/locales/en.json'] },
+        { path: 'admin/locales', files: ['admin/locales/en.json'] },
+      ],
+      usage_scan: { extensions: ['.vue'], failed_files: [] },
+    });
+    expect(server.texts()).toEqual({ a: 'A', b: 'B' });
+    expect(server.entries()[0]?.usages?.map(({ file }) => file)).toEqual(['app/view.vue']);
+    expect(output).toContain('Keys missing there are archived');
     expect(process.exitCode).toBe(0);
   });
 
-  for (const { name, suffix, option } of [
-    {
-      name: 'rejects an idempotency key missing before help without making a request',
-      suffix: ['--idempotency-key', '--help'],
-      option: '--idempotency-key',
-    },
-    {
-      name: 'rejects an idempotency key missing before another option without making a request',
-      suffix: ['--idempotency-key', '--api-host', 'https://example.invalid'],
-      option: '--idempotency-key',
-    },
-    {
-      name: 'rejects unknown flags without making a request',
-      suffix: ['--typo'],
-      option: '--typo',
-    },
-  ]) {
-    it(name, async () => {
-      const { runTranslationsSync } = await import('../../src/commands/translations/sync');
-      const errorSpy = spyOn(globalLogger, 'error').mockImplementation(() => {});
-      const infoSpy = spyOn(globalLogger, 'info').mockImplementation(() => {});
+  it('stays partial for any selection, even one of every saved path', async () => {
+    await write('app/locales/en.json', '{ "a": "A" }');
+    await write('admin/locales/en.json', '{ "b": "B" }');
+    const server = fakeSourceServer(saved());
 
-      await expect(
-        runTranslationsSync([
-          '--team',
-          'team-a',
-          '--project',
-          'project-a',
-          '--repo',
-          TEST_REPO,
-          '--translations-dir',
-          'translations',
-          '--source',
-          'en',
-          '--api-host',
-          'https://curlydots.com/api',
-          '--api-token',
-          'token-abc',
-          ...suffix,
-        ]),
-      ).resolves.toBeUndefined();
+    await sync(
+      server,
+      '--api-token',
+      't',
+      '-p',
+      'json',
+      '-d',
+      'app/locales',
+      '-d',
+      'admin/locales',
+    );
 
-      expect(process.exitCode).toBe(1);
-      expect(fetchMock).not.toHaveBeenCalled();
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(option));
-      expect(infoSpy).toHaveBeenCalledWith(
-        'Run "curlydots translations sync --help" for usage information.',
-      );
-    });
-  }
-
-  it.each(['--help', '-h'])(
-    'shows standalone help with %s without making a request',
-    async (flag) => {
-      const { runTranslationsSync } = await import('../../src/commands/translations/sync');
-      const logSpy = spyOn(console, 'log').mockImplementation(() => {});
-      const errorSpy = spyOn(globalLogger, 'error').mockImplementation(() => {});
-
-      await runTranslationsSync([flag]);
-
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('curlydots translations sync'));
-      expect(errorSpy).not.toHaveBeenCalled();
-      expect(fetchMock).not.toHaveBeenCalled();
-      expect(process.exitCode).toBe(0);
-    },
-  );
-
-  describe('empty source values', () => {
-    let tempRepo: string;
-
-    async function syncTempRepo(translations: string): Promise<void> {
-      tempRepo = await mkdtemp(join(tmpdir(), 'curlydots-sync-empty-'));
-      await mkdir(join(tempRepo, 'translations/en'), { recursive: true });
-      await writeFile(join(tempRepo, 'translations/en/generic.js'), translations);
-
-      const { runTranslationsSync } = await import('../../src/commands/translations/sync');
-      await runTranslationsSync([
-        '--team',
-        'team-a',
-        '--project',
-        'project-a',
-        '--repo',
-        tempRepo,
-        '--translations-dir',
-        'translations',
-        '--source',
-        'en',
-        '--api-host',
-        'https://curlydots.com/api',
-        '--api-token',
-        'token-abc',
-      ]);
-    }
-
-    afterEach(async () => {
-      await rm(tempRepo, { recursive: true, force: true });
-    });
-
-    it('skips blank values with a warning and syncs the remaining keys', async () => {
-      const warnSpy = spyOn(globalLogger, 'warn').mockImplementation(() => {});
-      spyOn(globalLogger, 'info').mockImplementation(() => {});
-
-      await syncTempRepo(
-        `module.exports = { save: 'Save', empty: '', spaces: '  ', nested: { blank: '', ok: ' Ok ' } };`,
-      );
-
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      const body = JSON.parse((fetchCalls[0]?.init?.body as string) ?? '{}') as {
-        keys?: Array<{ key: string; default_value: string }>;
-      };
-      expect(body.keys?.map(({ key, default_value }) => [key, default_value])).toEqual([
-        ['generic.save', 'Save'],
-        ['generic.nested.ok', ' Ok '],
-      ]);
-      expect(warnSpy).toHaveBeenCalledTimes(1);
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining(': generic.empty, generic.spaces, generic.nested.blank'),
-      );
-      expect(process.exitCode).toBe(0);
-    });
-
-    it('does not send a request when every value is blank', async () => {
-      const warnSpy = spyOn(globalLogger, 'warn').mockImplementation(() => {});
-      const infoSpy = spyOn(globalLogger, 'info').mockImplementation(() => {});
-
-      await syncTempRepo(`module.exports = { empty: '', spaces: ' ' };`);
-
-      expect(fetchMock).not.toHaveBeenCalled();
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining(': generic.empty, generic.spaces'),
-      );
-      expect(warnSpy).toHaveBeenCalledWith('No translation keys with a non-empty value to sync.');
-      expect(infoSpy).not.toHaveBeenCalled();
-      expect(process.exitCode).toBe(0);
-    });
+    expect(server.starts[0]?.command).toBe('sync_partial');
+    expect(output).not.toContain('archived');
   });
 
-  it('uses CURLYDOTS_TOKEN when api token is not passed', async () => {
+  it.each([
+    ['an empty selection', ['--translations-dir', ''], '--translations-dir'],
+    ['an unknown flag', ['--typo'], '--typo'],
+    ['a missing value', ['--idempotency-key', '--help'], '--idempotency-key'],
+  ])('refuses %s without a request', async (_name, flags, message) => {
+    const server = fakeSourceServer(saved());
+
+    await sync(server, '--api-token', 't', ...flags);
+
+    expect(server.requests).toEqual([]);
+    expect(output).toContain(message);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('needs saved paths for a full sync', async () => {
+    const server = fakeSourceServer();
+
+    await sync(server, '--api-token', 't');
+
+    expect(server.wrote()).toBe(false);
+    expect(output).toContain('no saved source paths');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('sends an empty catalog, blank texts and an empty path, which the server judges', async () => {
+    await write('app/locales/en.json', '{ "a": "", "b": " " }');
+    await write('admin/locales/en.json', '{}');
+    const server = fakeSourceServer(saved());
+
+    await sync(server, '--api-token', 't');
+
+    expect(server.texts()).toEqual({ a: '', b: ' ' });
+    expect(server.starts[0]?.paths[1]?.files).toEqual(['admin/locales/en.json']);
+
+    const empty = fakeSourceServer(saved({ source_paths: ['modules'], parser: 'node-module' }));
+    await mkdir(join(repo, 'modules/en'), { recursive: true });
+    await sync(empty, '--api-token', 't');
+    expect(empty.starts[0]).toMatchObject({ paths: [{ path: 'modules', files: [] }], chunks: [] });
+  });
+
+  it('refuses a full sync with a parser that does not name its files', async () => {
+    await write('app/locales/en.txt', 'a=A');
+    await write(
+      'tools/parser.mjs',
+      `export default { name: 'old', export: async () => new Map([['a', 'A']]), import: async () => ({}) };`,
+    );
+    const configuration = saved({ source_paths: ['app/locales'], parser_file: 'tools/parser.mjs' });
+    const full = fakeSourceServer(configuration);
+    await sync(full, '--api-token', 't');
+    expect(full.wrote()).toBe(false);
+    expect(output).toContain('options.onFile');
+    expect(process.exitCode).toBe(1);
+
+    const partial = fakeSourceServer(configuration);
+    await sync(
+      partial,
+      '--api-token',
+      't',
+      '-d',
+      'app/locales',
+      '--parser-file',
+      join(repo, 'tools/parser.mjs'),
+    );
+    expect(partial.texts()).toEqual({ a: 'A' });
+  });
+
+  it('repeats a CI job under the same operation ID, and a changed one under another', async () => {
+    await write('app/locales/en.json', '{ "a": "A" }');
+    const git = (...args: string[]) =>
+      Bun.spawnSync([
+        'git',
+        '-C',
+        repo,
+        '-c',
+        'user.name=T',
+        '-c',
+        'user.email=t@example.com',
+        ...args,
+      ]);
+    git('init', '-q', '-b', 'main');
+    git('add', '-A');
+    git('commit', '-qm', 'one');
+    const run = async (configuration: Record<string, unknown> = {}) => {
+      const server = fakeSourceServer(
+        saved({ source_paths: ['app/locales'], source_branch: 'main', ...configuration }),
+      );
+      await sync(server, '--api-token', 't');
+      return server.starts[0]?.operation_id;
+    };
+
+    const first = await run();
+    expect(await run({ ingestion_revision: 8, last_synced_commit: 'f'.repeat(40) })).toBe(
+      first as string,
+    );
+    git('checkout', '-q', '--detach');
+    process.env.CURLYDOTS_SOURCE_BRANCH = 'main';
+    expect(await run()).toBe(first as string);
+
+    git('commit', '-q', '--allow-empty', '-m', 'two');
+    const second = await run();
+    expect(second).not.toBe(first);
+    expect(second).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+    // Nothing orders the uploads of a CDN project.
+    expect(await run({ source_branch: null })).not.toBe(await run({ source_branch: null }));
+  });
+
+  it('takes an operation ID or any other key to repeat an upload', async () => {
+    await write('app/locales/en.json', '{ "a": "A" }');
+    const run = async (key: string) => {
+      const server = fakeSourceServer(saved({ source_paths: ['app/locales'] }));
+      await sync(server, '--api-token', 't', '--idempotency-key', key);
+      return server.starts[0]?.operation_id;
+    };
+
+    expect(await run('12de834a-8bd7-4fa2-92ed-2a59e27e1f98')).toBe(
+      '12de834a-8bd7-4fa2-92ed-2a59e27e1f98',
+    );
+    expect(await run('delivery-1')).toBe((await run('delivery-1')) as string);
+    expect(await run('delivery-1')).not.toBe(await run('delivery-2'));
+  });
+
+  it('sends only missing chunks and waits while texts are compared', async () => {
+    await write('locales/en.json', '{ "a": "A", "b": "B", "c": "C" }');
+    let commits = 0;
+    const server = fakeSourceServer({
+      reply: ({ url }) => {
+        const data = { operation_id: 'x', missing_chunks: [1], result: null, sync_run: null };
+        if (url.endsWith('/operations'))
+          return Response.json({ data: { ...data, status: 'staging' } });
+        if (url.includes('/chunks/')) return new Response(null, { status: 204 });
+        if (url.endsWith('/commit')) {
+          commits += 1;
+          const status = commits < 3 ? 'assessing' : 'committed';
+          return Response.json({ data: { ...data, status } }, { status: commits < 3 ? 202 : 200 });
+        }
+        return undefined;
+      },
+    });
+    const { fetchSourceConfiguration } = await import('../../src/services/api/source-ingestion');
+    const { HttpClient } = await import('../../src/services/http/client');
+    const { getParser } = await import('../../src/parsers');
+    const client = new HttpClient({
+      baseUrl: 'https://curlydots.com/api',
+      timeout: 1000,
+      retries: 0,
+      fetcher: server.fetch,
+    });
+    const parser = getParser('json');
+    if (!parser) throw new Error('Unknown parser');
+    let waits = 0;
+
+    const operation = await uploadSource({
+      client,
+      token: 't',
+      configuration: await fetchSourceConfiguration(client, '/api/projects/project-123', 't'),
+      revision: { checkoutBranch: null, ciBranch: null, commit: null },
+      command: 'sync_partial',
+      parser,
+      repoPath: repo,
+      paths: ['locales'],
+      language: 'en',
+      extensions: [],
+      batchSize: 1,
+      pollIntervalMs: 1,
+      onAssessing: () => {
+        waits += 1;
+      },
+    });
+
+    const chunks = server.requests.filter(({ method }) => method === 'PUT');
+    expect(chunks.map(({ url }) => url.split('/').at(-1))).toEqual(['1']);
+    expect(JSON.parse(chunks[0]?.body ?? '[]')[0].key).toBe('b');
+    expect([commits, waits, operation.status]).toEqual([3, 1, 'committed']);
+  });
+
+  it('explains how to repeat an upload whose answer was lost', async () => {
+    await write('app/locales/en.json', '{ "a": "A" }');
+    await write('.curlydots/config.json', '{ "schemaVersion": 1 }');
+    const server = fakeSourceServer({
+      ...saved({ source_paths: ['app/locales'] }),
+      reply: ({ url }) =>
+        url.endsWith('/commit')
+          ? Response.json({ message: 'Bad gateway' }, { status: 502 })
+          : undefined,
+    });
+    const timers = await import('node:timers/promises');
+    const delay = spyOn(timers, 'setTimeout').mockResolvedValue(undefined);
+    try {
+      await sync(server, '--api-token', 't');
+    } finally {
+      delay.mockRestore();
+    }
+
+    expect(output).toContain('--idempotency-key');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('uses CURLYDOTS_TOKEN, and stops without any token', async () => {
+    await write('app/locales/en.json', '{ "a": "A" }');
     process.env.CURLYDOTS_TOKEN = 'env-token-abc';
-    const { runTranslationsSync } = await import('../../src/commands/translations/sync');
-
-    await runTranslationsSync([
-      '--team',
-      'team-a',
-      '--project',
-      'project-a',
-      '--repo',
-      TEST_REPO,
-      '--translations-dir',
-      'translations',
-      '--source',
-      'en',
-      '--parser',
-      'node-module',
-      '--api-host',
-      'https://curlydots.com/api',
-    ]);
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [postCall] = fetchCalls;
-    expect((postCall?.init?.headers as Record<string, string> | undefined)?.Authorization).toBe(
-      'Bearer env-token-abc',
+    const server = fakeSourceServer(saved({ source_paths: ['app/locales'] }));
+    await sync(server);
+    expect(server.requests.map(({ headers }) => headers.get('Authorization'))).toEqual(
+      server.requests.map(() => 'Bearer env-token-abc'),
     );
-    expect(
-      (postCall?.init?.headers as Record<string, string> | undefined)?.['Idempotency-Key'],
-    ).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-  });
 
-  it('syncs a JSON catalog with --parser json', async () => {
-    const tempRepo = await mkdtemp(join(tmpdir(), 'curlydots-sync-json-'));
-    try {
-      await mkdir(join(tempRepo, 'locales'), { recursive: true });
-      await writeFile(
-        join(tempRepo, 'locales/en.json'),
-        JSON.stringify({ greeting: { hello: 'Hello' }, save: 'Save' }),
-      );
-
-      const { runTranslationsSync } = await import('../../src/commands/translations/sync');
-      spyOn(globalLogger, 'info').mockImplementation(() => {});
-
-      await runTranslationsSync([
-        '--team',
-        'team-a',
-        '--project',
-        'project-a',
-        '--repo',
-        tempRepo,
-        '--translations-dir',
-        'locales',
-        '--source',
-        'en',
-        '--parser',
-        'json',
-        '--api-host',
-        'https://curlydots.com/api',
-        '--api-token',
-        'token-abc',
-      ]);
-
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      const body = JSON.parse((fetchCalls[0]?.init?.body as string) ?? '{}') as {
-        keys?: Array<{ key: string; default_value: string }>;
-      };
-      expect(body.keys?.map(({ key, default_value }) => [key, default_value])).toEqual([
-        ['greeting.hello', 'Hello'],
-        ['save', 'Save'],
-      ]);
-      expect(process.exitCode).toBe(0);
-    } finally {
-      await rm(tempRepo, { recursive: true, force: true });
-    }
-  });
-
-  it('syncs valid files and exits non-zero when a node-module file fails to parse', async () => {
-    const tempRepo = await mkdtemp(join(tmpdir(), 'curlydots-sync-partial-'));
-    try {
-      await mkdir(join(tempRepo, 'translations/en'), { recursive: true });
-      await writeFile(join(tempRepo, 'translations/en/good.js'), `module.exports = { ok: 'OK' };`);
-      await writeFile(
-        join(tempRepo, 'translations/en/broken.js'),
-        `module.exports = { bad: unclosed( ;`,
-      );
-
-      const { runTranslationsSync } = await import('../../src/commands/translations/sync');
-      const errorSpy = spyOn(globalLogger, 'error').mockImplementation(() => {});
-      const infoSpy = spyOn(globalLogger, 'info').mockImplementation(() => {});
-      spyOn(console, 'error').mockImplementation(() => {});
-
-      await runTranslationsSync([
-        '--team',
-        'team-a',
-        '--project',
-        'project-a',
-        '--repo',
-        tempRepo,
-        '--translations-dir',
-        'translations',
-        '--source',
-        'en',
-        '--parser',
-        'node-module',
-        '--api-host',
-        'https://curlydots.com/api',
-        '--api-token',
-        'token-abc',
-      ]);
-
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      const body = JSON.parse((fetchCalls[0]?.init?.body as string) ?? '{}') as {
-        keys?: Array<{ key: string; default_value: string }>;
-      };
-      expect(body.keys?.map(({ key, default_value }) => [key, default_value])).toEqual([
-        ['good.ok', 'OK'],
-      ]);
-      expect(infoSpy).toHaveBeenCalledWith(expect.stringContaining('Translation sync started:'));
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('broken.js'));
-      expect(process.exitCode).toBe(1);
-    } finally {
-      await rm(tempRepo, { recursive: true, force: true });
-    }
-  });
-
-  it('fails with exit code 1 when a JSON catalog is malformed', async () => {
-    const tempRepo = await mkdtemp(join(tmpdir(), 'curlydots-sync-bad-json-'));
-    try {
-      await mkdir(join(tempRepo, 'locales'), { recursive: true });
-      await writeFile(join(tempRepo, 'locales/en.json'), '{ invalid json');
-
-      const { runTranslationsSync } = await import('../../src/commands/translations/sync');
-      const errorSpy = spyOn(globalLogger, 'error').mockImplementation(() => {});
-
-      await runTranslationsSync([
-        '--team',
-        'team-a',
-        '--project',
-        'project-a',
-        '--repo',
-        tempRepo,
-        '--translations-dir',
-        'locales',
-        '--source',
-        'en',
-        '--parser',
-        'json',
-        '--api-host',
-        'https://curlydots.com/api',
-        '--api-token',
-        'token-abc',
-      ]);
-
-      expect(fetchMock).not.toHaveBeenCalled();
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Sync failed:'));
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('en.json'));
-      expect(process.exitCode).toBe(1);
-    } finally {
-      await rm(tempRepo, { recursive: true, force: true });
-    }
-  });
-
-  it('fails with exit code 1 when credentials are missing', async () => {
-    const { runTranslationsSync } = await import('../../src/commands/translations/sync');
-    const translationKeysModule = await import('../../src/services/api/translation-keys');
-    spyOn(translationKeysModule, 'resolveAuthToken').mockResolvedValue(null);
-    const errorSpy = spyOn(globalLogger, 'error').mockImplementation(() => {});
-
-    await runTranslationsSync([
-      '--team',
-      'team-a',
-      '--project',
-      'project-a',
-      '--repo',
-      TEST_REPO,
-      '--translations-dir',
-      'translations',
-      '--source',
-      'en',
-      '--api-host',
-      'https://curlydots.com/api',
-    ]);
-
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(errorSpy).toHaveBeenCalledWith(
-      'Missing API token. Run "curlydots auth login" or pass --api-token.',
-    );
+    const resolve = spyOn(translationKeys, 'resolveAuthToken').mockResolvedValue(null);
+    const unauthenticated = fakeSourceServer(saved());
+    await sync(unauthenticated);
+    resolve.mockRestore();
+    expect(unauthenticated.requests).toEqual([]);
+    expect(output).toContain('Missing API token');
     expect(process.exitCode).toBe(1);
   });
 
-  it('reports authentication failure on HTTP 401', async () => {
-    globalThis.fetch = mock(async () => {
-      return new Response(JSON.stringify({ message: 'Unauthenticated.' }), {
-        status: 401,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }) as unknown as typeof fetch;
+  it.each(['--help', '-h'])('shows help with %s without a request', async (flag) => {
+    const server = fakeSourceServer();
+    globalThis.fetch = server.fetch;
 
-    const { runTranslationsSync } = await import('../../src/commands/translations/sync');
-    const errorSpy = spyOn(globalLogger, 'error').mockImplementation(() => {});
-    const infoSpy = spyOn(globalLogger, 'info').mockImplementation(() => {});
+    await runTranslationsSync([flag]);
 
-    await runTranslationsSync([
-      '--team',
-      'team-a',
-      '--project',
-      'project-a',
-      '--repo',
-      TEST_REPO,
-      '--translations-dir',
-      'translations',
-      '--source',
-      'en',
-      '--api-host',
-      'https://curlydots.com/api',
-      '--api-token',
-      'invalid-token',
-    ]);
-
-    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Authentication failed:'));
-    expect(infoSpy).toHaveBeenCalledWith(
-      'Run "curlydots auth login" or pass --api-token to authenticate.',
-    );
-    expect(process.exitCode).toBe(1);
-  });
-
-  it('reports request failure on HTTP 409 idempotency conflict', async () => {
-    globalThis.fetch = mock(async () => {
-      return new Response(
-        JSON.stringify({ message: 'Idempotency key was already used with a different payload.' }),
-        {
-          status: 409,
-          headers: { 'Content-Type': 'application/json' },
-        },
-      );
-    }) as unknown as typeof fetch;
-
-    const { runTranslationsSync } = await import('../../src/commands/translations/sync');
-    const errorSpy = spyOn(globalLogger, 'error').mockImplementation(() => {});
-
-    await runTranslationsSync([
-      '--team',
-      'team-a',
-      '--project',
-      'project-a',
-      '--repo',
-      TEST_REPO,
-      '--translations-dir',
-      'translations',
-      '--source',
-      'en',
-      '--api-host',
-      'https://curlydots.com/api',
-      '--api-token',
-      'token-abc',
-      '--idempotency-key',
-      'conflict-key-123',
-    ]);
-
-    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Request failed:'));
-    expect(process.exitCode).toBe(1);
+    expect(output).toContain('WARNING: A full sync also archives');
+    expect(server.requests).toEqual([]);
+    expect(process.exitCode).toBe(0);
   });
 });

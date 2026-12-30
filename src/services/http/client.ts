@@ -119,6 +119,11 @@ export class HttpClient {
     return this.request<T>('POST', path, body, options);
   }
 
+  /** Sends the body as it is, so a hash of it still matches on the server. */
+  async putRaw(path: string, body: string, options?: HttpRequestOptions): Promise<void> {
+    await this.request<void>('PUT', path, body, options);
+  }
+
   private async request<T>(
     method: HttpMethod,
     path: string,
@@ -152,7 +157,7 @@ export class HttpClient {
         response = await this.fetcher(url, {
           method,
           headers,
-          body: body ? JSON.stringify(body) : undefined,
+          body: typeof body === 'string' ? body : body ? JSON.stringify(body) : undefined,
           signal,
         });
       } catch {

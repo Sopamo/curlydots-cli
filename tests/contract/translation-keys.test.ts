@@ -2,8 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import type { CliAuthConfig } from '../../src/config/auth-config';
 import * as authConfigModule from '../../src/config/auth-config';
 import * as authServiceModule from '../../src/services/auth/service';
-import { HttpClient, type HttpRequestOptions } from '../../src/services/http/client';
-import type { TranslationKeyPayload } from '../../src/types/translation-keys';
+import { HttpClient } from '../../src/services/http/client';
 
 const loadCliAuthConfigMock = mock<() => CliAuthConfig>(() => ({
   authMethod: 'browser' as const,
@@ -16,7 +15,6 @@ const originalAuthService = { ...authServiceModule };
 
 class FakeClient extends HttpClient {
   public getCalls: Array<{ path: string; token?: string }> = [];
-  public postCalls: Array<{ path: string; token?: string; body?: unknown }> = [];
 
   constructor() {
     super({ baseUrl: 'https://curlydots.com', timeout: 1000, retries: 0 });
@@ -25,15 +23,6 @@ class FakeClient extends HttpClient {
   override async get<T>(path: string, options?: { token?: string }): Promise<T> {
     this.getCalls.push({ path, token: options?.token });
     return { data: { keys: ['alpha', 'beta'] } } as T;
-  }
-
-  override async post<T, B = unknown>(
-    path: string,
-    body?: B,
-    options?: HttpRequestOptions,
-  ): Promise<T> {
-    this.postCalls.push({ path, token: options?.token, body });
-    return undefined as T;
   }
 }
 
@@ -69,67 +58,8 @@ describe('contract/translation-keys', () => {
     expect(response.data.keys).toEqual(['alpha', 'beta']);
     expect(client.getCalls).toEqual([
       {
-        path: '/api/projects/project-123/translation-keys?includeSourceKeys=1&includeSourceValues=1',
-        token: 'token-abc',
-      },
-    ]);
-  });
-
-  it('uploads keys in batches to the translation keys endpoint', async () => {
-    const { uploadTranslationKeys } = await import('../../src/services/api/translation-keys');
-    const client = new FakeClient();
-    const payload: TranslationKeyPayload[] = [
-      { translationKey: 'a', sourceValue: 'A', sourceLanguage: 'en', codeContext: [] },
-      { translationKey: 'b', sourceValue: 'B', sourceLanguage: 'en', codeContext: [] },
-      { translationKey: 'c', sourceValue: 'C', sourceLanguage: 'en', codeContext: [] },
-    ];
-
-    const result = await uploadTranslationKeys(client, 'project-123', 'token-abc', payload, 2);
-
-    expect(result).toEqual({ uploaded: 3, batches: 2 });
-    expect(client.postCalls).toEqual([
-      {
         path: '/api/projects/project-123/translation-keys',
         token: 'token-abc',
-        body: { entries: payload.slice(0, 2), current_batch: 1, total_batch: 2 },
-      },
-      {
-        path: '/api/projects/project-123/translation-keys',
-        token: 'token-abc',
-        body: { entries: payload.slice(2, 3), current_batch: 2, total_batch: 2 },
-      },
-    ]);
-  });
-
-  it('deduplicates translation keys before batching and upload', async () => {
-    const { uploadTranslationKeys } = await import('../../src/services/api/translation-keys');
-    const client = new FakeClient();
-    const payload: TranslationKeyPayload[] = [
-      { translationKey: 'a', sourceValue: 'A', sourceLanguage: 'en', codeContext: [] },
-      { translationKey: 'b', sourceValue: 'B', sourceLanguage: 'en', codeContext: [] },
-      { translationKey: 'a', sourceValue: 'A newer', sourceLanguage: 'en', codeContext: [] },
-      { translationKey: 'c', sourceValue: 'C', sourceLanguage: 'en', codeContext: [] },
-    ];
-
-    const result = await uploadTranslationKeys(client, 'project-123', 'token-abc', payload, 2);
-
-    expect(result).toEqual({ uploaded: 3, batches: 2 });
-    expect(client.postCalls).toEqual([
-      {
-        path: '/api/projects/project-123/translation-keys',
-        token: 'token-abc',
-        body: { entries: payload.slice(0, 2), current_batch: 1, total_batch: 2 },
-      },
-      {
-        path: '/api/projects/project-123/translation-keys',
-        token: 'token-abc',
-        body: {
-          entries: [
-            { translationKey: 'c', sourceValue: 'C', sourceLanguage: 'en', codeContext: [] },
-          ],
-          current_batch: 2,
-          total_batch: 2,
-        },
       },
     ]);
   });

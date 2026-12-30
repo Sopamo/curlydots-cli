@@ -14,6 +14,7 @@ import {
 } from '../../services/api/translation-keys';
 import { findContextForKeys } from '../../services/context-finder';
 import { HttpClient, HttpClientError } from '../../services/http/client';
+import { readSourceRevision } from '../../services/source-upload/revision';
 import { loadLanguageKeysFromTranslationsDir } from '../../services/translation-directory';
 import { buildTranslationKeyPayloads } from '../../services/translation-keys/payload-builder';
 import { configStore } from '../../stores';
@@ -343,6 +344,7 @@ export async function runTranslationsInitialImport(args: string[]): Promise<void
       `Importing ${chalk.bold(entries.length)} ${plural(entries.length, 'key')} and ${chalk.bold(targetTranslations.size)} target ${plural(targetTranslations.size, 'language')}...`,
     );
 
+    const revision = readSourceRevision(resolvedPath);
     const result = await uploadInitialImport(
       client,
       projectUuid,
@@ -358,6 +360,7 @@ export async function runTranslationsInitialImport(args: string[]): Promise<void
           globalLogger.info(line);
         }
       },
+      { checkout_branch: revision.checkoutBranch, ci_branch: revision.ciBranch },
     );
 
     if (process.stdout.isTTY) {

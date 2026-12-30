@@ -32,6 +32,41 @@ export function indexCatalog(catalog) {
   return { values, paths, skipped };
 }
 
+// Reads the text of a valid JSON catalog instead of the parsed object, which has lost repeated keys and lines.
+export function listDefinitions(text) {
+  const definitions = [];
+  const tokens = [];
+  let currentLine = 1;
+  for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+|\n/g)) {
+    if (token === '\n') currentLine++;
+    else tokens.push({ token, line: currentLine });
+  }
+  let position = 0;
+  function visit(segments) {
+    const { token, line } = tokens[position++];
+    if (token !== '{' && token !== '[') {
+      const value = token.startsWith('"') ? JSON.parse(token) : null;
+      definitions.push({ key: segments.join('.'), value, line });
+      return;
+    }
+    for (let index = 0; !['}', ']'].includes(tokens[position].token); index++) {
+      let segment = String(index);
+      if (token === '{') {
+        segment = JSON.parse(tokens[position].token);
+        position += 2;
+      }
+      if (!segment || unsafeSegments.has(segment))
+        throw new Error(`Invalid translation key segment: ${segment}`);
+      visit([...segments, segment]);
+      if (tokens[position].token === ',') position++;
+    }
+    position++;
+  }
+  if (tokens[0]?.token !== '{') throw new Error('Expected a catalog object');
+  visit([]);
+  return definitions;
+}
+
 function createTranslatedArray(shape, prefix, incoming, arrayPath = prefix) {
   if (typeof shape === 'string') {
     if (!incoming.has(prefix)) throw new Error(`Incomplete translation array: ${arrayPath}`);

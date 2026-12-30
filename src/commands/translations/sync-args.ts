@@ -2,14 +2,17 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { getAvailableParsers, getParser } from '../../parsers';
+import { validateIdempotencyKey } from './source-command';
 
 export interface SyncArgs {
   teamSlug: string;
   projectSlug: string;
   repoPath: string;
-  translationsDir: string;
+  /** Empty for a full sync, which uses the saved source paths. */
+  translationsDirs: string[];
   source: string;
-  parser: string;
+  /** Undefined unless passed: a full sync then uses the saved parser. */
+  parser?: string;
   parserFile?: string;
   extensions: string[];
   apiHost: string;
@@ -27,9 +30,9 @@ export function parseSyncArgs(args: string[]): SyncArgs {
       team: { type: 'string' },
       project: { type: 'string' },
       repo: { type: 'string' },
-      'translations-dir': { type: 'string', short: 'd' },
+      'translations-dir': { type: 'string', short: 'd', multiple: true },
       source: { type: 'string', short: 's' },
-      parser: { type: 'string', short: 'p', default: 'node-module' },
+      parser: { type: 'string', short: 'p' },
       'parser-file': { type: 'string' },
       extensions: { type: 'string', short: 'e' },
       'api-host': { type: 'string' },
@@ -43,9 +46,9 @@ export function parseSyncArgs(args: string[]): SyncArgs {
     teamSlug: values.team ?? '',
     projectSlug: values.project ?? '',
     repoPath: values.repo ?? '',
-    translationsDir: values['translations-dir'] ?? '',
+    translationsDirs: values['translations-dir'] ?? [],
     source: values.source ?? '',
-    parser: values.parser || 'node-module',
+    parser: values.parser || undefined,
     parserFile: values['parser-file'],
     extensions: (values.extensions ?? '')
       .split(',')
@@ -82,12 +85,15 @@ export function validateSyncArgs(args: SyncArgs): string[] {
     errors.push('Missing required option: --source');
   }
 
-  if (!args.translationsDir) {
-    errors.push('Missing required option: --translations-dir');
-  } else if (args.repoPath) {
-    const translationsPath = resolve(args.repoPath, args.translationsDir);
-    if (!existsSync(translationsPath)) {
-      errors.push(`Translations directory not found: ${translationsPath}`);
+  for (const path of args.translationsDirs) {
+    // An unset variable in a script must not turn a selection into a full sync.
+    if (!path.trim()) {
+      errors.push('Missing required value for --translations-dir');
+    } else if (args.repoPath && !path.includes('*')) {
+      const translationsPath = resolve(args.repoPath, path);
+      if (!existsSync(translationsPath)) {
+        errors.push(`Translations directory or file not found: ${translationsPath}`);
+      }
     }
   }
 
@@ -100,44 +106,56 @@ export function validateSyncArgs(args: SyncArgs): string[] {
         errors.push(`Parser file not found: ${resolvedParserFile}`);
       }
     }
-  } else if (!getParser(args.parser)) {
+  } else if (args.parser !== undefined && !getParser(args.parser)) {
     errors.push(`Unknown parser: ${args.parser} (available: ${getAvailableParsers().join(', ')})`);
   }
 
-  if (args.idempotencyKey !== undefined) {
-    const idempotencyKey = args.idempotencyKey.trim();
-    if (!idempotencyKey) {
-      errors.push('Missing required value for --idempotency-key');
-    } else if (idempotencyKey.length > 255) {
-      errors.push('Idempotency key must not exceed 255 characters');
-    } else if (!/^[\x20-\x7E]+$/.test(idempotencyKey)) {
-      errors.push('Idempotency key must contain only printable ASCII characters');
-    }
-  }
+  errors.push(...validateIdempotencyKey(args.idempotencyKey));
 
   return errors;
 }
 
 export function printSyncHelp(): void {
   console.log(`
-curlydots translations sync - Sync default-language translation keys with CurlyDots
+curlydots translations sync - Bring CurlyDots in line with the source texts of the repository
 
 USAGE:
-  curlydots translations sync [options]
+  curlydots translations sync [options]                             Full sync of the saved source paths
+  curlydots translations sync --translations-dir <path> [options]   Partial sync of a selection
+
+WHAT IT CHANGES:
+  Both add new keys, update changed texts and usages, and restore archived keys that are back.
+
+  WARNING: A full sync also archives every active key that is missing in the saved source paths.
+  Archived keys are no longer translated and no longer count toward your plan. Exports keep their last
+  text for 90 days by default. Set the paths, the parser and the days in the project settings under
+  "Source files". A full sync changes nothing when a saved path has no source files, or when a file
+  cannot be read.
+
+  A partial sync never archives a key, even if the selection contains every translation file.
 
 OPTIONS:
   --team <slug>                  Team slug (required)
   --project <slug>               Project slug (required)
-  --repo <path>                  Repository path (required)
-  -d, --translations-dir <path>  Translations directory (required)
-  -s, --source <lang>            Source language code (required)
-  -p, --parser <name>            Parser to use [default: node-module]
-  --parser-file <path>           Load parser module from file (.js/.ts)
-  -e, --extensions <list>        File extensions to search [default: all files]
+  --repo <path>                  Repository root. It does not select anything (required)
+  -d, --translations-dir <path>  Sync only this directory or source file (repeatable, supports globs)
+  -s, --source <lang>            Source language folder/code inside each translations dir, e.g. en (required)
+  -p, --parser <name>            Parser to use [default: node-module, or the saved parser in a full sync]
+  --parser-file <path>           Load parser module from file (.js/.ts) [default: the saved file in a full sync]
+  -e, --extensions <list>        File extensions to search for usages [default: all files, or the saved ones in a full sync]
   --api-host <url>               API host [default: CLI config]
   --api-token <token>            API token override
-  --idempotency-key <key>        Stable key for safely retrying the sync request
+  --idempotency-key <key>        Repeat a sync whose result you did not receive. Accepts the printed operation ID
   -h, --help                     Show this help message
+
+BRANCHES:
+  A project that delivers through GitHub only accepts its source branch, main by default. The branch comes
+  from the checkout and from GitHub Actions, GitLab CI, CircleCI or Bitbucket. Elsewhere, set
+  CURLYDOTS_SOURCE_BRANCH. A CDN project accepts every branch.
+
+EXIT CODES:
+  0  Everything was written, or there was nothing to write
+  1  Nothing was written. If another sync was faster, update the checkout and run the command again
 
 PARSERS:
   ${getAvailableParsers().join(', ') || 'node-module'}

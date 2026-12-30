@@ -11,27 +11,19 @@ import type { Parser, ParserExportOptions, ParserImportResult } from '../types';
 import { listFilesRespectingGitIgnore } from '../utils/git-aware-files';
 
 /**
- * Flatten nested object to dot-notation keys
- * @example { a: { b: 'c' } } => { 'a.b': 'c' }
+ * Flatten nested object to dot-notation keys. Values that are not text become null.
+ * @example { a: { b: 'c' }, d: 1 } => [['a.b', 'c'], ['d', null]]
  */
-function flattenObject(obj: Record<string, unknown>, prefix = ''): Map<string, string> {
-  const result = new Map<string, string>();
-
-  for (const [key, value] of Object.entries(obj)) {
+function flattenObject(obj: Record<string, unknown>, prefix = ''): Array<[string, string | null]> {
+  return Object.entries(obj).flatMap(([key, value]): Array<[string, string | null]> => {
     const newKey = prefix ? `${prefix}.${key}` : key;
 
-    if (typeof value === 'string') {
-      result.set(newKey, value);
-    } else if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-      const nested = flattenObject(value as Record<string, unknown>, newKey);
-      for (const [nestedKey, nestedValue] of nested) {
-        result.set(nestedKey, nestedValue);
-      }
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      return flattenObject(value as Record<string, unknown>, newKey);
     }
-    // Skip arrays and other types
-  }
 
-  return result;
+    return [[newKey, typeof value === 'string' ? value : null]];
+  });
 }
 
 /**
@@ -150,14 +142,21 @@ export const nodeModuleParser: Parser = {
 
       try {
         const moduleContent = await parseModuleFile(filePath);
-        const flattenedKeys = flattenObject(moduleContent, moduleName);
+        const definitions = flattenObject(moduleContent, moduleName);
 
-        for (const [key, value] of flattenedKeys) {
-          result.set(key, value);
+        options?.onFile?.(filePath);
+        for (const [key, value] of definitions) {
+          options?.onDefinition?.({ filePath, key, value });
+          if (value !== null) {
+            result.set(key, value);
+          }
         }
       } catch (error) {
-        console.error(`Warning: Failed to parse ${filePath}:`, error);
-        options?.onError?.({ filePath, error });
+        if (options?.onError) {
+          options.onError({ filePath, error });
+        } else {
+          console.error(`Warning: Failed to parse ${filePath}:`, error);
+        }
       }
     }
 

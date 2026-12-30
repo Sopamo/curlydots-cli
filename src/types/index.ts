@@ -527,9 +527,28 @@ export interface ParserExportError {
   error: unknown;
 }
 
+export interface ParserDefinition {
+  /** Absolute path of the file that defines the key */
+  filePath: string;
+  key: string;
+  /** The decoded text, or null when the file holds something else there, e.g. a number or null */
+  value: string | null;
+  /** 1-indexed line, if the parser knows it */
+  line?: number;
+}
+
+/**
+ * Callbacks a parser calls while it reads. The returned map holds one text per key and says nothing
+ * about files, so `translations sync` without a selection only works with parsers that call onFile
+ * and onDefinition. Parsers written before these callbacks existed keep working everywhere else.
+ */
 export interface ParserExportOptions {
-  /** Optional callback invoked when an individual file fails to parse during export */
+  /** Called when an individual file fails to parse during export */
   onError?: (error: ParserExportError) => void;
+  /** Called with the absolute path of every file that was parsed, also when it defines no key */
+  onFile?: (filePath: string) => void;
+  /** Called for every definition, including repeated, empty and non-text ones */
+  onDefinition?: (definition: ParserDefinition) => void;
 }
 
 export interface Parser {
@@ -546,7 +565,7 @@ export interface Parser {
    * be returned as name.
    *
    * @param langDir - Absolute path to language directory (e.g., "/project/translations/en")
-   * @param options - Optional export options (e.g., per-file error callback)
+   * @param options - Optional callbacks for the files and definitions read
    * @returns Map of dot-notation full lookup key paths to translation values
    *
    * @example
