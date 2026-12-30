@@ -5,7 +5,7 @@ import { getParser, type ParserExportError } from '../../parsers';
 import { loadParserFromFile } from '../../parsers/parser-file-loader';
 import { resolveAuthToken } from '../../services/api/translation-keys';
 import { startTranslationSyncRun } from '../../services/api/translation-sync-runs';
-import { findContextForKeys } from '../../services/context-finder';
+import { findContextForKeys, warnAboutUnreadableFiles } from '../../services/context-finder';
 import { HttpClient, HttpClientError } from '../../services/http/client';
 import { buildTranslationSyncPayloads } from '../../services/translation-sync/payload-builder';
 import { configStore } from '../../stores';
@@ -128,8 +128,15 @@ export async function runTranslationsSync(args: string[]): Promise<void> {
       return;
     }
 
-    const withContext = await findContextForKeys(entries, resolvedPath);
-    const payloads = buildTranslationSyncPayloads(withContext, resolvedPath);
+    const unreadableFiles: string[] = [];
+    const withContext = await findContextForKeys(entries, resolvedPath, undefined, (filePath) =>
+      unreadableFiles.push(filePath),
+    );
+    warnAboutUnreadableFiles(unreadableFiles);
+    const payloads = buildTranslationSyncPayloads(withContext, {
+      failed: unreadableFiles.length > 0,
+      partial: configStore.getState().extensions.length > 0,
+    });
     const idempotencyKey = parsedArgs.idempotencyKey?.trim() || randomUUID();
 
     const result = await startTranslationSyncRun(

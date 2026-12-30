@@ -1,9 +1,13 @@
-import { beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findContextForKeys, findKeyUsages } from '../../../src/services/context-finder';
+import {
+  extractContext,
+  findContextForKeys,
+  findKeyUsages,
+} from '../../../src/services/context-finder';
 import { configStore } from '../../../src/stores';
 import type { UsageContext } from '../../../src/types';
 
@@ -283,4 +287,135 @@ it('never includes project credential files as uploaded context', async () => {
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+describe('which text counts as a usage', () => {
+  const search = async (
+    files: Record<string, string>,
+    keys: string[],
+    config: { translationsDirs?: string[]; sourceLanguage?: string } = {},
+  ) => {
+    const directory = await mkdtemp(join(tmpdir(), 'context-finder-usage-'));
+    try {
+      initGitRepo(directory);
+      for (const [path, content] of Object.entries(files)) {
+        await mkdir(join(directory, path, '..'), { recursive: true });
+        await writeFile(join(directory, path), content);
+      }
+      configStore.getState().setConfig({ repoPath: directory, extensions: [], ...config });
+      const found = await findContextForKeys(
+        keys.map((key) => ({ key, sourceValue: '' })),
+        directory,
+      );
+      return Object.fromEntries(
+        found.map(({ key, contexts }) => [
+          key,
+          contexts.map((context) => `${context.filePath}:${context.lineNumber}`),
+        ]),
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ["t('common.save')", 'common.save', true],
+    ['<Button label="common.save" />', 'common.save', true],
+    ['<T>common.save</T>', 'common.save', true],
+    ["t('app:common.save')", 'common.save', true],
+    ['"{\\"key\\":\\"common.save\\"}"', 'common.save', true],
+    ["cond ? 'common.save' : 'common.cancel'", 'common.save', true],
+    ['R.string.common_save', 'common_save', true],
+    ['t("Save changes")', 'Save changes', true],
+    ["t('common.save.title')", 'common.save', false],
+    ["t('uncommon.save')", 'common.save', false],
+    ["t('app.common.save')", 'common.save', false],
+    ['return user.name', 'user.name', false],
+    ['const token = 1', 'token', false],
+    ['<b>token</b>', 'token', false],
+    ["  'common.save': 'Save',", 'common.save', false],
+    ['{"common.save":"Save"}', 'common.save', false],
+    ["  'common.save' => 'Save',", 'common.save', false],
+  ])('%s for the key %s: %p', async (line, key, isUsage) => {
+    expect((await search({ 'app.ts': `\n${line}\n` }, [key]))[key]).toEqual(
+      isUsage ? ['app.ts:2'] : [],
+    );
+  });
+
+  it('leaves out the files of every language but not code next to them', async () => {
+    const found = await search(
+      {
+        'src/en.json': '["common.save"]',
+        'src/de-AT.json': '["common.save"]',
+        'src/bin/run.ts': "t('common.save')",
+        'src/lib/page.ts': "t('common.save')",
+        'other/messages.po': 'msgid "common.save"',
+      },
+      ['common.save'],
+      { translationsDirs: ['src'], sourceLanguage: 'en' },
+    );
+
+    expect(found['common.save']).toEqual(['src/bin/run.ts:1', 'src/lib/page.ts:1']);
+  });
+
+  it('reads each file once for any number of keys and gives paths inside the repository', async () => {
+    const read = spyOn(Bun, 'file');
+    const keys = Array.from({ length: 200 }, (_, index) => `section.key${index}`);
+    try {
+      const found = await search(
+        {
+          'src/a.ts': keys.map((key) => `t('${key}')`).join('\n'),
+          'src/b.ts': "t('section.key7')",
+        },
+        keys,
+      );
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(found['section.key7']).toEqual(['src/a.ts:8', 'src/b.ts:1']);
+      expect(found['section.key199']).toEqual(['src/a.ts:200']);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('keeps the matching line when a snippet is too long', () => {
+    const lines = Array.from({ length: 31 }, (_, index) =>
+      index === 20 ? "t('common.save')" : 'x'.repeat(400),
+    );
+    const context = extractContext(lines, 20, 'app.ts');
+
+    expect(context.snippet.length).toBeLessThanOrEqual(5000);
+    expect(context.snippet.split('\n')[20 - (context.snippetStartLine - 1)]).toBe(
+      "t('common.save')",
+    );
+
+    const oneLine = `${'y'.repeat(9000)}t('common.save')${'y'.repeat(9000)}`;
+    expect(extractContext([oneLine], 0, 'app.ts', 9003).snippet).toContain('common.save');
+  });
+
+  it('reports a file it cannot read and still searches the others', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'context-finder-unreadable-'));
+    const read = spyOn(Bun, 'file');
+    try {
+      await writeFile(join(directory, 'a.ts'), "t('common.save')");
+      await writeFile(join(directory, 'b.ts'), "t('common.save')");
+      read.mockImplementation(((path: string) => {
+        if (path.endsWith('a.ts')) throw new Error('EACCES');
+        return new Response(Bun.spawnSync(['cat', path]).stdout);
+      }) as unknown as typeof Bun.file);
+      configStore.getState().setConfig({ repoPath: directory, extensions: ['.ts'] });
+      const unreadable: string[] = [];
+      const [entry] = await findContextForKeys(
+        [{ key: 'common.save', sourceValue: 'Save' }],
+        directory,
+        undefined,
+        (filePath) => unreadable.push(filePath),
+      );
+
+      expect(unreadable).toEqual(['a.ts']);
+      expect(entry?.contexts.map((context) => context.filePath)).toEqual(['b.ts']);
+    } finally {
+      read.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
 });

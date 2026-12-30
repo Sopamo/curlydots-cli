@@ -99,8 +99,8 @@ Commands:
   auth status            Display stored authentication info
   projects               List available projects
   translations initial-import  One-time onboarding import of existing translations
-  translations push      Push translation payload to backend
-  translations sync      Sync default-language keys with backend
+  translations push      Upload new keys and add missing code usages
+  translations sync      Upload new and changed source texts and refresh code usages
   translations status    Check translation push status
   extract                Find missing translations
   translate              Translate CSV using AI

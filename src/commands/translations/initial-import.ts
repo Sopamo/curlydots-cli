@@ -12,7 +12,7 @@ import {
   resolveAuthToken,
   uploadInitialImport,
 } from '../../services/api/translation-keys';
-import { findContextForKeys } from '../../services/context-finder';
+import { findContextForKeys, warnAboutUnreadableFiles } from '../../services/context-finder';
 import { HttpClient, HttpClientError } from '../../services/http/client';
 import { loadLanguageKeysFromTranslationsDir } from '../../services/translation-directory';
 import { buildTranslationKeyPayloads } from '../../services/translation-keys/payload-builder';
@@ -190,7 +190,7 @@ export async function runTranslationsInitialImport(args: string[]): Promise<void
 
   configStore.getState().setConfig({
     repoPath: resolvedPath,
-    translationsDirs: parsedArgs.translationsDirs,
+    translationsDirs: resolvedTranslationDirs,
     sourceLanguage: parsedArgs.source,
     targetLanguage: '',
     parser: parser.name,
@@ -306,6 +306,7 @@ export async function runTranslationsInitialImport(args: string[]): Promise<void
     globalLogger.info(
       `Scanning repository for code context across ${chalk.bold(sourceEntries.length)} ${plural(sourceEntries.length, 'key')}...`,
     );
+    const unreadableFiles: string[] = [];
     const withContext = await findContextForKeys(
       sourceEntries,
       resolvedPath,
@@ -314,10 +315,13 @@ export async function runTranslationsInitialImport(args: string[]): Promise<void
           process.stdout.write(`  ${renderProgressBar(current, total)}\r`);
         }
       },
+      (filePath) => unreadableFiles.push(filePath),
     );
     if (process.stdout.isTTY) {
       process.stdout.write('\n');
     }
+
+    warnAboutUnreadableFiles(unreadableFiles);
 
     const basePayloads = buildTranslationKeyPayloads(withContext, parsedArgs.source);
     const entries: InitialImportEntryPayload[] = basePayloads.map((payload) => {

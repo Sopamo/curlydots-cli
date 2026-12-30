@@ -1,4 +1,8 @@
-import type { ExistingKeysResponse, TranslationKeyPayload } from '../../types/translation-keys';
+import type {
+  ExistingKeysResponse,
+  TranslationKeyPayload,
+  TranslationKeyUsagesPayload,
+} from '../../types/translation-keys';
 import type { HttpClient } from '../http/client';
 
 export interface TranslationKeysClientOptions {
@@ -36,7 +40,7 @@ export async function fetchExistingTranslationKeys(
   token: string,
 ): Promise<ExistingKeysResponse> {
   return client.get<ExistingKeysResponse>(
-    `/api/projects/${projectUuid}/translation-keys?includeSourceKeys=1&includeSourceValues=1`,
+    `/api/projects/${projectUuid}/translation-keys?includeSourceKeys=1&includeSourceValues=1&includeKeysMissingUsages=1`,
     { token },
   );
 }
@@ -99,6 +103,40 @@ export async function uploadTranslationKeys(
   }
 
   return { uploaded, batches };
+}
+
+const MAX_USAGE_BATCH_SIZE = 500;
+
+/**
+ * Adds usages to stored keys that have none. The server changes no texts and starts no
+ * translations, so sending the same usages again is safe.
+ * @returns how many keys got usages
+ */
+export async function uploadTranslationKeyUsages(
+  client: HttpClient,
+  projectUuid: string,
+  token: string,
+  keys: TranslationKeyUsagesPayload[],
+  batchSize = 100,
+  unreadableFiles = 0,
+): Promise<number> {
+  const size = Math.min(batchSize, MAX_USAGE_BATCH_SIZE);
+  let added = 0;
+
+  for (let i = 0; i < Math.max(keys.length, unreadableFiles > 0 ? 1 : 0); i += size) {
+    const response = await client.post<{ data: { added: number } }>(
+      `/api/projects/${projectUuid}/translation-keys/usages`,
+      {
+        entries: keys.slice(i, i + size),
+        // Counted once, however many batches follow.
+        ...(i === 0 && unreadableFiles > 0 ? { unreadable_files: unreadableFiles } : {}),
+      },
+      { token },
+    );
+    added += response.data.added;
+  }
+
+  return added;
 }
 
 export interface InitialImportEntryPayload {

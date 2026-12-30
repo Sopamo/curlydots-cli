@@ -64,8 +64,8 @@ curlydots <command> [options]
 | `auth status` | Display authentication status, expiry, and token source |
 | `auth logout` | Revoke current token and clear secure storage |
 | `translations initial-import` | One-time onboarding import of existing source and target translations with glossary generation and quality checks |
-| `translations push` | Push translation JSON payload with context to backend |
-| `translations sync` | Sync the full default-language key set with CurlyDots |
+| `translations push` | Upload new keys and add missing code usages to stored keys |
+| `translations sync` | Upload new and changed source texts and refresh the code usages of all keys |
 | `translations status` | Check status of a push request |
 | `extract` | Find missing translations with code context and export to CSV |
 | `translate` | Translate a CSV file using AI (OpenAI) |
@@ -359,7 +359,7 @@ Nested keys are flattened: `settings.title`, `settings.notifications`
 
 ## Translations Push Command
 
-Upload new translation keys to the backend, including code context and default language values. Existing keys are only updated with `--update-changed`, see [Changed source texts](#changed-source-texts).
+Upload new translation keys with their source texts and code usages. Stored keys without a usage get the ones the CLI finds, see [Code usages](#code-usages). Stored texts only change with `--update-changed`, see [Changed source texts](#changed-source-texts).
 
 ```bash
 curlydots translations push --project <uuid> --repo <path> --translations-dir <path> --source <lang> --parser <name>
@@ -393,6 +393,45 @@ A normal push uploads new keys only. If a source text differs from the one store
 With `--update-changed`, the push also uploads changed texts. CurlyDots then revises their translations in every language, including ones edited by hand, and stays close to the existing wording.
 
 All branches share the same translations. Use the flag only on the branch your translations follow, usually in CI after a merge to `main`. On a feature branch or an outdated checkout it would replace the current texts with unmerged or old ones.
+
+## Code usages
+
+`translations push`, `translations sync` and `translations initial-import` search your repository for the places that use each key. CurlyDots shows them to translators in the editor and uses them when it translates the key.
+
+| Command | Source texts | Code usages |
+|---------|--------------|-------------|
+| `translations push` | Adds new keys. Reports changed texts and leaves them alone. | Adds them to new keys and to stored keys that have none |
+| `translations push --update-changed` | Adds new keys and updates changed texts | Same, and replaces them for changed texts |
+| `translations sync` | Adds new keys and updates changed texts | Replaces them for every key. Usages that are gone from the code are removed. |
+| `translations initial-import` | Adds keys and existing translations, never overwrites | Adds them to keys without context |
+
+None of these commands removes keys. Adding or replacing usages never changes a text and never starts a translation. A key whose text differs from the stored one gets no usages from a plain push, because they belong to the new text.
+
+### What leaves your repository
+
+For each usage, the CLI uploads the path relative to `--repo`, the line number, and the matching line with up to 15 lines before and after it. A snippet has at most 5,000 characters and a key at most 10 usages. No other code is uploaded.
+
+The CLI skips files that Git ignores, binary files, generated bundles, `node_modules`, `dist`, `build` and `.curlydots`. It also skips the translation files, because an entry such as `"save": "Save"` does not show where the text appears. `--extensions .vue,.ts` limits the search to these files.
+
+### Keys without a usage
+
+A usage must contain the whole key, for example `t('orders.title')`. The search cannot find a key your code builds at runtime, such as ``t(`status.${name}`)``. That is not an error: the key is uploaded and translated as usual, and you can edit it. The next push looks for it again.
+
+If the CLI cannot read a file, it names the file and continues. A sync then leaves all stored usages as they are. With `--extensions`, a sync does not remove usages, because it searched only part of the code.
+
+### Example
+
+An imported key has no usage yet. A push has no text to upload and only adds the usage:
+
+```
+$ curlydots translations push --repo . --translations-dir src/i18n --source en --parser json
+✔ [OK] Server has 5 existing keys
+ℹ [INFO] Searching code usages of 0 new keys and 5 existing keys without usages...
+✔ [OK] Found usages of 3/5 keys
+✔ [OK] Added code usages to 3 existing keys. Their texts and translations stay as they are.
+```
+
+Older CurlyDots servers cannot add usages to stored keys. The push says so and does everything else.
 
 ## Workflow
 

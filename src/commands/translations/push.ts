@@ -10,8 +10,9 @@ import {
   fetchExistingTranslationKeys,
   resolveAuthToken,
   uploadTranslationKeys,
+  uploadTranslationKeyUsages,
 } from '../../services/api/translation-keys';
-import { findContextForKeys } from '../../services/context-finder';
+import { findContextForKeys, warnAboutUnreadableFiles } from '../../services/context-finder';
 import { HttpClient, HttpClientError } from '../../services/http/client';
 import { loadLanguageKeysFromTranslationsDir } from '../../services/translation-directory';
 import { buildTranslationKeyPayloads } from '../../services/translation-keys/payload-builder';
@@ -153,7 +154,7 @@ export async function runTranslationsPush(args: string[]): Promise<void> {
 
   configStore.getState().setConfig({
     repoPath: resolvedPath,
-    translationsDirs: parsedArgs.translationsDirs,
+    translationsDirs: resolvedTranslationDirs,
     sourceLanguage: parsedArgs.source,
     targetLanguage: '',
     parser: parser.name,
@@ -221,7 +222,14 @@ export async function runTranslationsPush(args: string[]): Promise<void> {
       globalLogger.info('No translation keys found to upload');
       console.log('');
       console.log(
-        formatPushSummary({ scanned: 0, skipped: 0, uploaded: 0, failed: 0, batches: 0 }),
+        formatPushSummary({
+          scanned: 0,
+          skipped: 0,
+          uploaded: 0,
+          failed: 0,
+          batches: 0,
+          usagesAdded: 0,
+        }),
       );
       return;
     }
@@ -285,63 +293,125 @@ export async function runTranslationsPush(args: string[]): Promise<void> {
       );
     }
 
+    // Step 5: Pick stored keys that lack usages. A key whose text differs is left out: its
+    // usages belong to the new text, not to the stored one.
+    const keysMissingUsages = existing.data?.keysMissingUsages;
+    if (
+      keysMissingUsages !== undefined &&
+      (!Array.isArray(keysMissingUsages) ||
+        keysMissingUsages.some((key) => typeof key !== 'string'))
+    ) {
+      throw new Error('Invalid existing translation keys response.');
+    }
+    const missingUsages = new Set(keysMissingUsages);
+    const uploadedKeys = new Set(uploadEntries.map((entry) => entry.key));
+    const usageEntries = entries.filter(
+      (entry) =>
+        missingUsages.has(entry.key) &&
+        !uploadedKeys.has(entry.key) &&
+        sourceValues.get(entry.key)?.trim() === entry.sourceValue.trim(),
+    );
+    if (keysMissingUsages === undefined && skipped > 0) {
+      globalLogger.info(
+        'This CurlyDots server cannot add code usages to existing keys. Update it to fill missing ones.',
+      );
+    }
+
     if (uploadEntries.length === 0) {
       globalLogger.success(
         changedCount > 0
           ? 'No new keys to upload'
           : 'All keys already exist on server — nothing to upload',
       );
-      console.log('');
-      console.log(
-        formatPushSummary({ scanned: entries.length, skipped, uploaded: 0, failed: 0, batches: 0 }),
-      );
-      return;
     }
 
-    // Step 5: Collect code context (only for uploaded keys)
-    globalLogger.info(
-      `Collecting code context for ${chalk.bold(uploadEntries.length)} ${uploadLabel} ${plural(uploadEntries.length, 'key')}...`,
-    );
-    const withContext = await findContextForKeys(
-      uploadEntries,
-      resolvedPath,
-      ({ current, total }) => {
-        const progress = renderProgressBar(current, total);
-        process.stdout.write(`  ${progress}\r`);
-      },
-    );
-    process.stdout.write('\n');
-    const keysWithContext = withContext.filter((e) => e.contexts && e.contexts.length > 0).length;
-    globalLogger.success(
-      `Collected context for ${chalk.bold(keysWithContext)}/${uploadEntries.length} ${plural(uploadEntries.length, 'key')}`,
-    );
+    let result = { uploaded: 0, batches: 0 };
+    let usagesAdded = 0;
 
-    // Step 6: Build payloads
-    const payloads = buildTranslationKeyPayloads(withContext, parsedArgs.source);
+    if (uploadEntries.length > 0 || usageEntries.length > 0) {
+      // Step 6: Collect code context for both groups in one search
+      const searchEntries = [...uploadEntries, ...usageEntries];
+      globalLogger.info(
+        `Searching code usages of ${chalk.bold(uploadEntries.length)} ${uploadLabel} ${plural(uploadEntries.length, 'key')} and ${chalk.bold(usageEntries.length)} existing ${plural(usageEntries.length, 'key')} without usages...`,
+      );
+      const unreadableFiles: string[] = [];
+      const withContext = await findContextForKeys(
+        searchEntries,
+        resolvedPath,
+        ({ current, total }) => {
+          process.stdout.write(`  ${renderProgressBar(current, total)}\r`);
+        },
+        (filePath) => unreadableFiles.push(filePath),
+      );
+      process.stdout.write('\n');
+      warnAboutUnreadableFiles(unreadableFiles);
+      const keysWithContext = withContext.filter((entry) => entry.contexts.length > 0).length;
+      globalLogger.success(
+        `Found usages of ${chalk.bold(keysWithContext)}/${searchEntries.length} ${plural(searchEntries.length, 'key')}`,
+      );
 
-    // Step 7: Upload keys with progress bar
-    const totalBatches = Math.ceil(payloads.length / parsedArgs.batchSize);
-    globalLogger.info(
-      `Uploading ${chalk.bold(payloads.length)} ${uploadLabel} ${plural(payloads.length, 'key')} in ${chalk.bold(totalBatches)} ${plural(totalBatches, 'batch')}...`,
-    );
+      // Step 7: Upload keys with progress bar
+      if (uploadEntries.length > 0) {
+        const payloads = buildTranslationKeyPayloads(
+          withContext.slice(0, uploadEntries.length),
+          parsedArgs.source,
+        );
+        const totalBatches = Math.ceil(payloads.length / parsedArgs.batchSize);
+        globalLogger.info(
+          `Uploading ${chalk.bold(payloads.length)} ${uploadLabel} ${plural(payloads.length, 'key')} in ${chalk.bold(totalBatches)} ${plural(totalBatches, 'batch')}...`,
+        );
 
-    const result = await uploadTranslationKeys(
-      client,
-      projectUuid,
-      token,
-      payloads,
-      parsedArgs.batchSize,
-      ({ batch, totalBatches: total, uploaded, total: totalKeys }) => {
-        const progress = renderProgressBar(uploaded, totalKeys);
-        process.stdout.write(`  ${progress}  Batch ${batch}/${total}\r`);
-      },
-    );
+        result = await uploadTranslationKeys(
+          client,
+          projectUuid,
+          token,
+          payloads,
+          parsedArgs.batchSize,
+          ({ batch, totalBatches: total, uploaded, total: totalKeys }) => {
+            const progress = renderProgressBar(uploaded, totalKeys);
+            process.stdout.write(`  ${progress}  Batch ${batch}/${total}\r`);
+          },
+        );
 
-    // Clear the progress line and print completion
-    process.stdout.write('\n');
-    globalLogger.success(
-      `Uploaded ${chalk.bold(result.uploaded)} ${plural(result.uploaded, 'key')} successfully`,
-    );
+        // Clear the progress line and print completion
+        process.stdout.write('\n');
+        globalLogger.success(
+          `Uploaded ${chalk.bold(result.uploaded)} ${plural(result.uploaded, 'key')} successfully`,
+        );
+      }
+
+      // Step 8: Add usages to stored keys. Nothing is sent for keys without one.
+      if (keysMissingUsages !== undefined) {
+        const usagePayloads = withContext
+          .slice(uploadEntries.length)
+          .filter((entry) => entry.contexts.length > 0)
+          .map((entry) => ({
+            translationKey: entry.key,
+            sourceValue: entry.sourceValue,
+            codeContext: entry.contexts,
+          }));
+        try {
+          usagesAdded = await uploadTranslationKeyUsages(
+            client,
+            projectUuid,
+            token,
+            usagePayloads,
+            parsedArgs.batchSize,
+            unreadableFiles.length,
+          );
+          if (usagePayloads.length > 0) {
+            globalLogger.success(
+              `Added code usages to ${chalk.bold(usagesAdded)} existing ${plural(usagesAdded, 'key')}. Their texts and translations stay as they are.`,
+            );
+          }
+        } catch (error) {
+          // The new keys are stored already, so this must not look like a failed push.
+          globalLogger.warn(
+            `Could not add code usages to existing keys: ${error instanceof Error ? error.message : String(error)}. The next push tries again.`,
+          );
+        }
+      }
+    }
 
     console.log('');
     console.log(
@@ -351,6 +421,7 @@ export async function runTranslationsPush(args: string[]): Promise<void> {
         uploaded: result.uploaded,
         failed: 0,
         batches: result.batches,
+        usagesAdded,
       }),
     );
   } catch (error) {
