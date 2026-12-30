@@ -56,6 +56,14 @@ export async function runSourceCommand(options: SourceCommandOptions): Promise<v
   const configuration = await fetchSourceConfiguration(client, options.projectPath, token);
   const isFull = selection.length === 0;
 
+  // The sandbox runs the parser before the CLI, so its result can belong to former settings.
+  const expectedRevision = process.env.CURLYDOTS_CONFIGURATION_REVISION;
+  if (expectedRevision && expectedRevision !== configuration.configuration_revision) {
+    throw new Error(
+      'The project settings changed since this run started. Nothing was written. Run it again.',
+    );
+  }
+
   if (isFull && configuration.source_paths.length === 0) {
     throw new Error(
       'This project has no saved source paths, so a full sync cannot tell which keys are gone. Nothing was written. Save every translation directory under "Source files" in the project settings, or pass --translations-dir to sync only that selection.',

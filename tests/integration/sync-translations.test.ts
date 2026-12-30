@@ -9,6 +9,7 @@ import { fakeSourceServer } from '../support/source-server';
 
 const environmentNames = [
   'CURLYDOTS_TOKEN',
+  'CURLYDOTS_CONFIGURATION_REVISION',
   'CURLYDOTS_SOURCE_BRANCH',
   'GITHUB_ACTIONS',
   'GITHUB_HEAD_REF',
@@ -220,6 +221,26 @@ describe('integration/sync-translations', () => {
     expect(second).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
     // Nothing orders the uploads of a CDN project.
     expect(await run({ source_branch: null })).not.toBe(await run({ source_branch: null }));
+  });
+
+  it('stops when the settings changed since the sandbox ran the parser', async () => {
+    await write('app/locales/en.json', '{ "a": "A" }');
+    const revision = 'c'.repeat(64);
+    const server = fakeSourceServer(
+      saved({ source_paths: ['app/locales'], configuration_revision: revision }),
+    );
+
+    process.env.CURLYDOTS_CONFIGURATION_REVISION = 'f'.repeat(64);
+    await sync(server, '--api-token', 't');
+    expect(process.exitCode).toBe(1);
+    expect(output).toContain('The project settings changed since this run started.');
+    expect(server.starts).toEqual([]);
+
+    process.exitCode = 0;
+    process.env.CURLYDOTS_CONFIGURATION_REVISION = revision;
+    await sync(server, '--api-token', 't');
+    expect(process.exitCode).toBe(0);
+    expect(server.starts).toHaveLength(1);
   });
 
   it('takes an operation ID or any other key to repeat an upload', async () => {
