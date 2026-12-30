@@ -69,10 +69,38 @@ describe('contract/translation-keys', () => {
     expect(response.data.keys).toEqual(['alpha', 'beta']);
     expect(client.getCalls).toEqual([
       {
-        path: '/api/projects/project-123/translation-keys?includeSourceKeys=1&includeSourceValues=1',
+        path: '/api/projects/project-123/translation-keys?includeSourceKeys=1&includeSourceValues=1&includeKeysMissingUsages=1',
         token: 'token-abc',
       },
     ]);
+  });
+
+  it('sends usages apart from source uploads and reports unreadable files once', async () => {
+    const { uploadTranslationKeyUsages } = await import('../../src/services/api/translation-keys');
+    const client = new FakeClient();
+    client.post = async <T>(path: string, body?: unknown): Promise<T> => {
+      client.postCalls.push({ path, body });
+      return { data: { added: 1 } } as T;
+    };
+    const usages = ['a', 'b', 'c'].map((translationKey) => ({
+      translationKey,
+      sourceValue: translationKey,
+      codeContext: [],
+    }));
+
+    expect(await uploadTranslationKeyUsages(client, 'project-123', 'token', usages, 2, 4)).toBe(2);
+    expect(client.postCalls).toEqual([
+      {
+        path: '/api/projects/project-123/translation-keys/usages',
+        body: { entries: usages.slice(0, 2), unreadable_files: 4 },
+      },
+      {
+        path: '/api/projects/project-123/translation-keys/usages',
+        body: { entries: usages.slice(2) },
+      },
+    ]);
+    expect(await uploadTranslationKeyUsages(client, 'project-123', 'token', [], 2)).toBe(0);
+    expect(client.postCalls).toHaveLength(2);
   });
 
   it('uploads keys in batches to the translation keys endpoint', async () => {

@@ -125,6 +125,10 @@ curlydots translations sync - Sync default-language translation keys with CurlyD
 USAGE:
   curlydots translations sync [options]
 
+  Uploads new and changed source texts and replaces the code usages of every key with the
+  current ones. Stored usages stay when a file cannot be read, and keys without a usage keep
+  theirs when --extensions limits the search. Changed usages alone do not start a translation.
+
 OPTIONS:
   --team <slug>                  Team slug (required)
   --project <slug>               Project slug (required)
@@ -138,6 +142,12 @@ OPTIONS:
   --api-token <token>            API token override
   --idempotency-key <key>        Stable key for safely retrying the sync request
   -h, --help                     Show this help message
+
+CODE USAGES:
+  The command searches the files in --repo for each key and uploads up to 10 usages per key.
+  A usage is the path, the line number, and the line with up to 15 lines before and after it,
+  at most 5,000 characters. Files that Git ignores, binary and generated files, node_modules,
+  dist, build and the translation files are skipped. Use --extensions to search fewer files.
 
 PARSERS:
   ${getAvailableParsers().join(', ') || 'node-module'}

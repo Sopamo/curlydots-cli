@@ -105,6 +105,57 @@ describe('integration/sync-translations', () => {
     expect(process.exitCode).toBe(0);
   });
 
+  it('removes stored usages only after a full scan that found some', async () => {
+    const { buildTranslationSyncPayloads } = await import(
+      '../../src/services/translation-sync/payload-builder'
+    );
+    const usage = {
+      filePath: 'src/App.vue',
+      lineNumber: 1,
+      snippet: "t('used')",
+      snippetStartLine: 1,
+      snippetEndLine: 1,
+    };
+    const used = { key: 'used', sourceValue: 'Used', contexts: [usage] };
+    const unused = { key: 'unused', sourceValue: 'Unused', contexts: [] };
+    const contexts = (keys: Array<typeof used>, failed = false, partial = false) =>
+      buildTranslationSyncPayloads(keys, { failed, partial }).map((key) => key.context?.length);
+
+    expect(contexts([used, unused])).toEqual([expect.any(Number), 0]);
+    expect(contexts([used, unused], true)).toEqual([undefined, undefined]);
+    expect(contexts([used, unused], false, true)).toEqual([expect.any(Number), undefined]);
+    expect(contexts([unused])).toEqual([undefined]);
+  });
+
+  it('sends relative usages and an empty context for a key without a usage', async () => {
+    const repo = await mkdtemp(join(tmpdir(), 'sync-usages-'));
+    await mkdir(join(repo, 'src/i18n'), { recursive: true });
+    await writeFile(
+      join(repo, 'src/i18n/en.json'),
+      '{"used": {"key": "Used"}, "unused": "Unused"}',
+    );
+    await writeFile(join(repo, 'src/App.vue'), "<p>{{ t('used.key') }}</p>\n");
+    const { runTranslationsSync } = await import('../../src/commands/translations/sync');
+    spyOn(globalLogger, 'info').mockImplementation(() => {});
+
+    await runTranslationsSync([
+      ...['--team', 'team-a', '--project', 'project-a', '--repo', repo, '-d', 'src/i18n'],
+      ...['--source', 'en', '--parser', 'json', '--api-host', 'https://curlydots.com/api'],
+      ...['--api-token', 'token-abc'],
+    ]);
+    await rm(repo, { recursive: true, force: true });
+
+    expect(JSON.parse(fetchCalls[0]?.init?.body as string).keys).toEqual([
+      {
+        key: 'used.key',
+        default_value: 'Used',
+        context:
+          "File: src/App.vue\nLine: 1\nSnippet lines: 1-2\nSnippet:\n<p>{{ t('used.key') }}</p>\n",
+      },
+      { key: 'unused', default_value: 'Unused', context: '' },
+    ]);
+  });
+
   for (const { name, suffix, option } of [
     {
       name: 'rejects an idempotency key missing before help without making a request',

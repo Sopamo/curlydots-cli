@@ -120,7 +120,7 @@ export interface TranslationSet {
  * A code snippet showing where a translation key is used (code_context)
  */
 export interface UsageContext {
-  /** Absolute file path where key was found */
+  /** Path of the file where the key was found, relative to the searched directory */
   filePath: string;
 
   /** Line number where key appears (1-indexed) */

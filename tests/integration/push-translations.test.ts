@@ -29,12 +29,12 @@ describe('integration/push-translations', () => {
   beforeEach(() => {
     fetchCalls.length = 0;
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-    process.exitCode = undefined;
+    process.exitCode = 0;
   });
 
   afterEach(async () => {
     globalThis.fetch = originalFetch;
-    process.exitCode = undefined;
+    process.exitCode = 0;
     if (tempDir) {
       await rm(tempDir, { recursive: true, force: true });
       tempDir = '';
@@ -192,6 +192,134 @@ describe('integration/push-translations', () => {
       expect(keys).toEqual([]);
       expect(output).toContain('the server did not return them');
       expect(process.exitCode).toBe(1);
+    });
+  });
+
+  describe('missing code usages', () => {
+    const SOURCES = {
+      'generic.back': 'Back',
+      'generic.save': 'Save',
+      'generic.cancel': 'Cancel',
+      'generic.welcome': 'Welcome',
+      'generic.settings.title': 'Settings',
+      'generic.settings.notifications': 'Notifications',
+      'generic.errors.notFound': 'Not found',
+      'generic.errors.serverError': 'Server error',
+    };
+    const push = async (
+      server: {
+        sourceValues: Record<string, string>;
+        keysMissingUsages?: string[];
+        refusesUsages?: boolean;
+      },
+      flags: string[] = [],
+      repo = TEST_REPO,
+    ) => {
+      const { runTranslationsPush } = await import('../../src/commands/translations/push');
+      globalThis.fetch = (async (...args: FetchArgs) => {
+        fetchCalls.push({ input: args[0], init: args[1] });
+        if ((args[1]?.method ?? 'GET') === 'GET') {
+          return Response.json({ data: { keys: Object.keys(server.sourceValues), ...server } });
+        }
+        if (server.refusesUsages && String(args[0]).endsWith('/usages')) {
+          return Response.json({ message: 'Not today' }, { status: 422 });
+        }
+        const added = JSON.parse(args[1]?.body as string).entries.length;
+        return Response.json({ data: { added } });
+      }) as unknown as typeof fetch;
+      const log = spyOn(console, 'log').mockImplementation(() => {});
+      await runTranslationsPush([
+        ...['--project', 'project-123', '--repo', repo, '--translations-dir', 'translations'],
+        ...['--source', 'en', '--extensions', '.vue,.ts'],
+        ...['--api-host', 'https://curlydots.com/api', '--api-token', 'token-abc'],
+        ...flags,
+      ]);
+      const output = log.mock.calls.flat().join('\n');
+      log.mockRestore();
+      const posts = fetchCalls
+        .filter((call) => call.init?.method === 'POST')
+        .map((call) => ({
+          isUsageOnly: call.input.toString().endsWith('/translation-keys/usages'),
+          entries: JSON.parse(call.init?.body as string).entries as Array<Record<string, unknown>>,
+        }));
+      const keysOf = (isUsageOnly: boolean) =>
+        posts
+          .filter((post) => post.isUsageOnly === isUsageOnly)
+          .flatMap((post) => post.entries.map((entry) => entry.translationKey))
+          .sort();
+      return { output, posts, uploaded: keysOf(false), backfilled: keysOf(true) };
+    };
+
+    it.each([[[]], [['--update-changed']]])(
+      'fills them when there is nothing else to upload (%p)',
+      async (flags) => {
+        const { output, posts, uploaded, backfilled } = await push(
+          {
+            sourceValues: SOURCES,
+            keysMissingUsages: ['generic.save', 'generic.back', 'other.key'],
+          },
+          flags,
+        );
+
+        expect(uploaded).toEqual([]);
+        expect(backfilled).toEqual(['generic.back', 'generic.save']);
+        expect(posts[0]?.entries[0]).not.toHaveProperty('sourceLanguage');
+        expect(output).toContain('Usages added: 2');
+        expect(JSON.stringify(posts)).not.toContain(TEST_REPO);
+      },
+    );
+
+    it('keeps them apart from new keys and never uploads the text of a stored key', async () => {
+      const { 'generic.welcome': _new, ...stored } = SOURCES;
+      const { uploaded, backfilled } = await push({
+        sourceValues: stored,
+        keysMissingUsages: ['generic.save'],
+      });
+
+      expect(uploaded).toEqual(['generic.welcome']);
+      expect(backfilled).toEqual(['generic.save']);
+    });
+
+    it('does not take usages of a changed text for the stored one', async () => {
+      const server = {
+        sourceValues: { ...SOURCES, 'generic.save': 'Store' },
+        keysMissingUsages: ['generic.save', 'generic.back'],
+      };
+      expect((await push(server)).backfilled).toEqual(['generic.back']);
+
+      fetchCalls.length = 0;
+      const updated = await push(server, ['--update-changed']);
+      expect(updated.uploaded).toEqual(['generic.save']);
+      expect(updated.backfilled).toEqual(['generic.back']);
+    });
+
+    it('still succeeds when the server refuses the usages', async () => {
+      const { uploaded } = await push({
+        sourceValues: { 'generic.back': 'Back' },
+        keysMissingUsages: ['generic.back'],
+        refusesUsages: true,
+      });
+
+      expect(uploaded).toContain('generic.save');
+      expect(process.exitCode).toBe(0);
+    });
+
+    it('sends nothing for keys without a usage or for a server that cannot add them', async () => {
+      const unused = { ...SOURCES, 'generic.unused': 'Unused' };
+      tempDir = await mkdtemp(join(tmpdir(), 'push-usages-'));
+      await mkdir(join(tempDir, 'translations', 'en'), { recursive: true });
+      await writeFile(
+        join(tempDir, 'translations', 'en', 'generic.js'),
+        'module.exports = { unused: "Unused" };\n',
+      );
+      expect(
+        (await push({ sourceValues: unused, keysMissingUsages: ['generic.unused'] }, [], tempDir))
+          .posts,
+      ).toEqual([]);
+
+      const old = await push({ sourceValues: SOURCES });
+      expect(old.posts).toEqual([]);
+      expect(process.exitCode).toBe(0);
     });
   });
 

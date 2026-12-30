@@ -135,6 +135,9 @@ curlydots translations push - Upload new translation keys and, on request, chang
 USAGE:
   curlydots translations push [options]
 
+  Adds new keys. For keys that are already stored without a code usage, it adds the usages it
+  finds. Their texts and translations stay as they are, and nothing is ever removed.
+
 OPTIONS:
   --project <uuid>               Project UUID (optional, falls back to selected project)
   --repo <path>                  Path to the root of the app/repository to scan (required)
@@ -149,6 +152,12 @@ OPTIONS:
   --update-changed               Also upload changed source texts and update their translations.
                                  Use it only on the branch your translations follow, e.g. main
   -h, --help                     Show this help message
+
+CODE USAGES:
+  The command searches the files in --repo for each key and uploads up to 10 usages per key.
+  A usage is the path, the line number, and the line with up to 15 lines before and after it,
+  at most 5,000 characters. Files that Git ignores, binary and generated files, node_modules,
+  dist, build and the translation files are skipped. Use --extensions to search fewer files.
 
 PARSERS:
   ${getAvailableParsers().join(', ') || 'node-module'}

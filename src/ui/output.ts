@@ -4,6 +4,7 @@ export interface PushSummary {
   uploaded: number;
   failed: number;
   batches: number;
+  usagesAdded: number;
 }
 
 export function formatPushSummary(summary: PushSummary): string {
@@ -13,6 +14,7 @@ export function formatPushSummary(summary: PushSummary): string {
     `Uploaded: ${summary.uploaded}`,
     `Failed: ${summary.failed}`,
     `Batches: ${summary.batches}`,
+    `Usages added: ${summary.usagesAdded}`,
   ].join('\n');
 }
 

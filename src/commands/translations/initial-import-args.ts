@@ -158,7 +158,8 @@ USAGE:
   Use this command once when onboarding an existing project that already has translations.
   It imports existing source and target texts without overwriting stored values, builds a
   project glossary, runs quality checks on the imported translations, and auto-translates
-  any remaining missing keys. For day-to-day updates, use "curlydots translations push".
+  any remaining missing keys. For day-to-day updates, use "curlydots translations push",
+  which also adds code usages that this import did not find.
 
 OPTIONS:
   --project <uuid>               Project UUID (optional, falls back to selected project)
@@ -173,6 +174,12 @@ OPTIONS:
   --api-token <token>            API token override
   --batch-size <n>               Upload batch size (1-500) [default: 100]
   -h, --help                     Show this help message
+
+CODE USAGES:
+  The command searches the files in --repo for each key and uploads up to 10 usages per key.
+  A usage is the path, the line number, and the line with up to 15 lines before and after it,
+  at most 5,000 characters. Files that Git ignores, binary and generated files, node_modules,
+  dist, build and the translation files are skipped. Use --extensions to search fewer files.
 
 PARSERS:
   ${getAvailableParsers().join(', ') || 'node-module'}
