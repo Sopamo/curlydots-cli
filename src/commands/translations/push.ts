@@ -89,6 +89,7 @@ export async function runTranslationsPush(args: string[]): Promise<void> {
       repoPath: resolvedPath,
       selection: parsedArgs.translationsDirs,
       language: parsedArgs.source,
+      formality: parsedArgs.sourceFormality,
       parser: parsedArgs.parser,
       parserFile: parsedArgs.parserFile,
       extensions: parsedArgs.extensions,

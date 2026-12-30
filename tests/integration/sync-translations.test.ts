@@ -291,7 +291,9 @@ describe('integration/sync-translations', () => {
     const operation = await uploadSource({
       client,
       token: 't',
-      configuration: await fetchSourceConfiguration(client, '/api/projects/project-123', 't'),
+      configuration: await fetchSourceConfiguration(client, '/api/projects/project-123', 't', {
+        language: 'en',
+      }),
       revision: { checkoutBranch: null, ciBranch: null, commit: null },
       command: 'sync_partial',
       parser,

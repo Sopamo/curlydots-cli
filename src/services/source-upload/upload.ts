@@ -56,6 +56,7 @@ export interface SourceUploadOptions {
   /** Directories, files or patterns. For a full sync the saved ones. */
   paths: string[];
   language: string;
+  formality?: string;
   extensions: string[];
   batchSize: number;
   operationId?: string;
@@ -100,6 +101,7 @@ export async function uploadSource(options: SourceUploadOptions): Promise<Source
   const content = {
     command,
     source_language: language,
+    ...(options.formality ? { source_formality: options.formality } : {}),
     configuration_revision: configuration.configuration_revision,
     source: {
       checkout_branch: options.revision.checkoutBranch,

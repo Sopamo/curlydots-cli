@@ -1,13 +1,14 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { getAvailableParsers, getParser } from '../../parsers';
-import { validateIdempotencyKey } from './source-command';
+import { validateIdempotencyKey, validateSourceFormality } from './source-command';
 
 export interface PushArgs {
   projectUuid?: string;
   repoPath: string;
   translationsDirs: string[];
   source: string;
+  sourceFormality?: string;
   parser: string;
   parserFile?: string;
   extensions: string[];
@@ -53,6 +54,8 @@ export function parsePushArgs(args: string[]): PushArgs {
       result.translationsDirs.push(val);
     } else if (arg === '-s' || arg === '--source') {
       result.source = args[++i] || '';
+    } else if (arg === '--source-formality') {
+      result.sourceFormality = args[++i] || '';
     } else if (arg === '-p' || arg === '--parser') {
       result.parser = args[++i] || 'node-module';
     } else if (arg === '--parser-file') {
@@ -97,6 +100,7 @@ export function validatePushArgs(args: PushArgs): string[] {
   if (!args.source) {
     errors.push('Missing required option: --source');
   }
+  errors.push(...validateSourceFormality(args.sourceFormality));
 
   if (args.translationsDirs.length === 0) {
     // The user is using --translation-dir which is repeatable, hence the difference in pluralization.
@@ -155,6 +159,8 @@ OPTIONS:
   --repo <path>                  Path to the root of the app/repository to scan (required)
   -d, --translations-dir <path>  Path inside --repo where translation files live, or a single source file (required, repeatable, supports globs)
   -s, --source <lang>            Source language folder/code inside each translations dir, e.g. en (required)
+  --source-formality <value>     formal, informal or neutral. Needed when the project uses several variants of the
+                                 source language. The folder names de_formal and de_informal already say it
   -p, --parser <name>            Parser that matches how translations are stored, e.g. node-module [default: node-module]
   --parser-file <path>           Load parser module from file (.js/.ts)
   -e, --extensions <list>        File extensions to search for usages [default: all files]
@@ -165,6 +171,10 @@ OPTIONS:
                                  Use it only on the branch your translations follow, e.g. main
   --idempotency-key <key>        Repeat an upload whose result you did not receive. Accepts the printed operation ID
   -h, --help                     Show this help message
+
+SOURCE LANGUAGE:
+  An upload is refused when --source is not the source language of the project. After you switch the source
+  language, change --source here and in your CI, and check that the parser reads the files of the new language.
 
 BRANCHES:
   A project that delivers through GitHub only accepts its source branch, main by default. The branch comes

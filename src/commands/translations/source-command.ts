@@ -24,6 +24,12 @@ export function validateIdempotencyKey(value: string | undefined): string[] {
   return [];
 }
 
+export function validateSourceFormality(value: string | undefined): string[] {
+  return value === undefined || ['formal', 'informal', 'neutral'].includes(value)
+    ? []
+    : ['--source-formality must be formal, informal or neutral'];
+}
+
 async function loadParser(name: string | undefined, file: string | undefined): Promise<Parser> {
   if (file) return loadParserFromFile(file);
 
@@ -42,6 +48,7 @@ export interface SourceCommandOptions {
   /** Empty for a full sync. */
   selection: string[];
   language: string;
+  formality?: string;
   parser?: string;
   parserFile?: string;
   extensions: string[];
@@ -51,9 +58,12 @@ export interface SourceCommandOptions {
 
 /** Runs a push or sync and prints what it did. Errors are left to the caller. */
 export async function runSourceCommand(options: SourceCommandOptions): Promise<void> {
-  const { client, token, repoPath, selection, language } = options;
+  const { client, token, repoPath, selection, language, formality } = options;
   // Read before the scan, so the server notices everything that changes meanwhile.
-  const configuration = await fetchSourceConfiguration(client, options.projectPath, token);
+  const configuration = await fetchSourceConfiguration(client, options.projectPath, token, {
+    language,
+    formality,
+  });
   const isFull = selection.length === 0;
 
   // The sandbox runs the parser before the CLI, so its result can belong to former settings.
@@ -96,6 +106,7 @@ export async function runSourceCommand(options: SourceCommandOptions): Promise<v
     repoPath,
     paths,
     language,
+    formality,
     extensions:
       options.extensions.length > 0 || !isFull ? options.extensions : configuration.extensions,
     batchSize: options.batchSize ?? 100,

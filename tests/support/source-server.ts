@@ -51,8 +51,13 @@ export function fakeSourceServer(
     const custom = await options.reply?.(sent);
     if (custom) return custom;
 
-    const { pathname } = new URL(sent.url);
+    const { pathname, searchParams } = new URL(sent.url);
     if (pathname.endsWith('/source-ingestion')) {
+      const expected = options.configuration?.source_language ?? 'en';
+      if (searchParams.get('source_language') !== expected) {
+        const message = `This upload is declared as ${searchParams.get('source_language')}, but the source language of this project is ${expected}. Nothing was written.`;
+        return Response.json({ message }, { status: 422 });
+      }
       return Response.json({
         data: {
           protocol_version: 1,

@@ -7,6 +7,7 @@ import { findCommonAncestorDirectory } from '../../config/config-paths';
 import { getCurrentProject } from '../../config/project-config';
 import { getParser } from '../../parsers';
 import { loadParserFromFile } from '../../parsers/parser-file-loader';
+import { fetchSourceConfiguration } from '../../services/api/source-ingestion';
 import {
   type InitialImportEntryPayload,
   resolveAuthToken,
@@ -200,6 +201,14 @@ export async function runTranslationsInitialImport(args: string[]): Promise<void
   });
 
   try {
+    const declared = { language: parsedArgs.source, formality: parsedArgs.sourceFormality };
+    await fetchSourceConfiguration(
+      client,
+      `/api/projects/${encodeURIComponent(projectUuid)}`,
+      token,
+      declared,
+    );
+
     globalLogger.info(
       `Parsing ${chalk.cyan(parsedArgs.source)} source keys using ${chalk.cyan(parser.name)} parser from ${chalk.bold(resolvedTranslationDirs.length)} ${plural(resolvedTranslationDirs.length, 'location')}...`,
     );
@@ -349,7 +358,7 @@ export async function runTranslationsInitialImport(args: string[]): Promise<void
       client,
       projectUuid,
       token,
-      parsedArgs.source,
+      declared,
       entries,
       parsedArgs.batchSize,
       (progress) => {

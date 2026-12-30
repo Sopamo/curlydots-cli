@@ -1,5 +1,6 @@
 import type { ExistingKeysResponse, TranslationKeyPayload } from '../../types/translation-keys';
 import type { HttpClient } from '../http/client';
+import type { DeclaredSource } from './source-ingestion';
 
 export interface TranslationKeysClientOptions {
   baseDir?: string;
@@ -77,7 +78,7 @@ export async function uploadInitialImport(
   client: HttpClient,
   projectUuid: string,
   token: string,
-  sourceLanguage: string,
+  declared: DeclaredSource,
   entries: InitialImportEntryPayload[],
   batchSize = 100,
   onProgress?: UploadProgressCallback,
@@ -111,7 +112,8 @@ export async function uploadInitialImport(
     const response = await client.post<InitialImportBatchResponse>(
       `/api/projects/${projectUuid}/translations/initial-import`,
       {
-        source_language: sourceLanguage,
+        source_language: declared.language,
+        ...(declared.formality ? { source_formality: declared.formality } : {}),
         entries: batch,
         current_batch: currentBatch,
         total_batch: totalBatch,

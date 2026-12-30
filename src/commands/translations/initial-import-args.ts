@@ -1,12 +1,14 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { getAvailableParsers, getParser } from '../../parsers';
+import { validateSourceFormality } from './source-command';
 
 export interface InitialImportArgs {
   projectUuid?: string;
   repoPath: string;
   translationsDirs: string[];
   source: string;
+  sourceFormality?: string;
   targets: string[];
   parser: string;
   parserFile?: string;
@@ -52,6 +54,8 @@ export function parseInitialImportArgs(args: string[]): InitialImportArgs {
       if (val) result.translationsDirs.push(val);
     } else if (arg === '-s' || arg === '--source') {
       result.source = args[++i] || '';
+    } else if (arg === '--source-formality') {
+      result.sourceFormality = args[++i] || '';
     } else if (arg === '-t' || arg === '--targets') {
       const raw = args[++i] || '';
       result.targets.push(
@@ -106,6 +110,7 @@ export function validateInitialImportArgs(args: InitialImportArgs): string[] {
   if (!args.source) {
     errors.push('Missing required option: --source');
   }
+  errors.push(...validateSourceFormality(args.sourceFormality));
 
   if (args.translationsDirs.length === 0) {
     errors.push('Missing required option: --translations-dir');
@@ -166,7 +171,10 @@ OPTIONS:
   --repo <path>                  Path to the root of the app/repository to scan (required)
   -d, --translations-dir <path>  Path inside --repo where translation files live (required, repeatable, supports globs)
   -s, --source <lang>            Source language folder/code inside each translations dir, e.g. en (required)
-  -t, --targets <langs>          Comma-separated target language codes, e.g. de,fr (optional; auto-discovered if omitted)
+  --source-formality <value>     formal, informal or neutral. Needed when the project uses several variants of the
+                                 source language. The folder names de_formal and de_informal already say it
+  -t, --targets <langs>          Comma-separated target language codes, e.g. de,fr (optional; auto-discovered if omitted).
+                                 The folder names de_formal and de_informal mean formal and informal German
   -p, --parser <name>            Parser that matches how translations are stored [default: node-module]
   --parser-file <path>           Load parser module from file (.js/.ts)
   -e, --extensions <list>        File extensions to search for code context [default: all files]
@@ -174,6 +182,10 @@ OPTIONS:
   --api-token <token>            API token override
   --batch-size <n>               Upload batch size (1-500) [default: 100]
   -h, --help                     Show this help message
+
+SOURCE LANGUAGE:
+  An upload is refused when --source is not the source language of the project. After you switch the source
+  language, change --source here and in your CI, and check that the parser reads the files of the new language.
 
 PARSERS:
   ${getAvailableParsers().join(', ') || 'node-module'}

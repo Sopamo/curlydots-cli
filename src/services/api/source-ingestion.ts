@@ -3,6 +3,13 @@ import { type HttpClient, HttpClientError } from '../http/client';
 
 const PROTOCOL_VERSION = 1;
 
+/** The language an upload is declared to be in, which has to be the source language of the project. */
+export interface DeclaredSource {
+  /** Also the name of the language folder or file in the repository. */
+  language: string;
+  formality?: string;
+}
+
 export type SourceCommand = 'push' | 'push_update_changed' | 'sync_partial' | 'sync_full';
 
 const configurationSchema = z.object({
@@ -47,6 +54,7 @@ export interface SourceOperationRequest {
   operation_id: string;
   command: SourceCommand;
   source_language: string;
+  source_formality?: string;
   configuration_revision: string;
   ingestion_revision: number;
   latest_key_id: number;
@@ -75,7 +83,7 @@ function parse<T>(schema: z.ZodType<T>, response: unknown): T {
 
 /**
  * Reads what an upload is checked against. Has to happen before the scan, so that the server notices
- * changes made since.
+ * changes made since, and refuses a wrong source language even when there is nothing to upload.
  *
  * @param projectPath "/api/projects/<uuid>" or "/api/teams/<slug>/projects/<slug>"
  */
@@ -83,10 +91,14 @@ export async function fetchSourceConfiguration(
   client: HttpClient,
   projectPath: string,
   token: string,
+  source: DeclaredSource,
 ): Promise<SourceConfiguration> {
+  const query = new URLSearchParams({ source_language: source.language });
+  if (source.formality) query.set('source_formality', source.formality);
+
   let response: unknown;
   try {
-    response = await client.get(`${projectPath}/source-ingestion`, { token });
+    response = await client.get(`${projectPath}/source-ingestion?${query}`, { token });
   } catch (error) {
     if (error instanceof HttpClientError && error.meta.status === 404) {
       // Laravel names the route when it does not have one, unlike for a missing project.

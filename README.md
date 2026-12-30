@@ -212,7 +212,8 @@ curlydots translations initial-import \
 | `--repo <path>` | | *(required)* | Root path of the repository to scan |
 | `--translations-dir <path>` | `-d` | *(required)* | Path inside `--repo` where translation files live (repeatable, supports globs) |
 | `--source <lang>` | `-s` | *(required)* | Source language code/folder (e.g. `en`) |
-| `--targets <langs>` | `-t` | Auto-discovered | Comma-separated target language codes (e.g. `de,fr`) |
+| `--source-formality <value>` | | | `formal`, `informal` or `neutral`. See [Variants of the source language](#variants-of-the-source-language) |
+| `--targets <langs>` | `-t` | Auto-discovered | Comma-separated target language codes (e.g. `de,fr`). The folders `de_formal` and `de_informal` mean formal and informal German |
 | `--parser <name>` | `-p` | `node-module` | Parser matching your translation file format (e.g. `json`, `node-module`) |
 | `--parser-file <path>` | | | Load a custom parser module from file (`.js`/`.ts`) |
 | `--extensions <list>` | `-e` | All files | File extensions to search for code context |
@@ -460,6 +461,54 @@ The CLI reads the branch from the checkout. In a detached checkout, as many CI s
 
 The branch name is reported by the client. It prevents mistakes, but it does not prove where the files came from. Access is decided by your token alone.
 
+### Switch the source language
+
+You change the source language in the project settings. From that moment the project refuses uploads that declare the old one. Nothing else pauses: uploads with the new language work at once.
+
+This example switches from English to German:
+
+```bash
+# Before
+curlydots translations push --project <uuid> --repo . -d locales -s en -p json
+
+# After
+curlydots translations push --project <uuid> --repo . -d locales -s de -p json
+```
+
+1. **Stop old jobs.** Queued CI jobs still say `-s en`. They fail without writing anything.
+2. **Change `-s` everywhere**: in your CI, your scripts and on your computer. In the CI example below, `--repo . -s en` becomes `--repo . -s de`.
+3. **Check that the parser reads the German files.** `-s de` makes the CLI look for `de.json` or `de/` in each directory. CurlyDots compares only the declared language and cannot see that a file still contains English. Check a custom parser and the saved source paths too.
+4. **Sync once with `-d`.** A sync with `--translations-dir` never archives a key, and it records your German files as the texts to compare with:
+
+   ```bash
+   curlydots translations sync --team <slug> --project <slug> --repo . -d locales -s de -p json
+   ```
+
+   Until then, `push --update-changed` reports changed keys and leaves them alone, because CurlyDots has not seen their German text in your repository yet. If the German text in a file differs from the one in CurlyDots, this first sync takes the text from the file when both mean the same. Otherwise it keeps the one in CurlyDots and lists the key.
+5. **Turn your usual full sync back on** when the German files contain every key you want to keep. A sync without `-d` archives every other key.
+
+An upload with the old language ends with exit code 1:
+
+```text
+Request failed: This upload is declared as English (en), but the source language of this project is German (de).
+Nothing was written. Change the command, also in your CI, to --source de, and make sure that the paths and the
+parser read the German (de) files.
+```
+
+To recover, change `-s`, check the files as in step 3 and run the command again. Start a new CI job instead of repeating the old one, which would use the old workflow file.
+
+### Variants of the source language
+
+A project can use several variants of one language, such as German without a set formality, formal German and informal German. `-s` names the folder, and `--source-formality` names the variant when the folder does not:
+
+| Folder of the source texts | Source language in the project | Arguments |
+|----------------------------|--------------------------------|-----------|
+| `locales/pt-BR` or `locales/pt_BR` | Brazilian Portuguese | `-s pt-BR` or `-s pt_BR` |
+| `locales/de` | Formal German | `-s de --source-formality formal` |
+| `locales/de_formal` | Formal German | `-s de_formal` |
+
+`-s de` alone is accepted as long as only one variant of German can be meant. Otherwise the upload is refused and the error shows the arguments to use.
+
 ### Recovery
 
 Nothing is written until everything has been uploaded and checked, so a command that fails has changed nothing. Exit code 0 means that everything was written, 1 that nothing was.
@@ -496,7 +545,8 @@ jobs:
 | `--team <slug>`, `--project <slug>` | sync | Team and project slug (required) |
 | `--repo <path>` | both | Root of the repository. It is searched for usages, but selects no translation files (required) |
 | `--translations-dir <path>`, `-d` | both | Directory or source file inside `--repo`; repeatable, supports globs. Required for push. Makes a sync partial |
-| `--source <lang>`, `-s` | both | Source language folder or file name inside each directory, for example `en` (required) |
+| `--source <lang>`, `-s` | both | Source language folder or file name inside each directory, for example `en`. Has to be the source language of the project (required) |
+| `--source-formality <value>` | both | `formal`, `informal` or `neutral`. See [Variants of the source language](#variants-of-the-source-language) |
 | `--parser <name>`, `-p` | both | `node-module` or `json`. Default: `node-module`; a full sync uses the saved parser |
 | `--parser-file <path>` | both | Custom parser module (`.js`/`.ts`). A full sync uses the saved file |
 | `--extensions <list>`, `-e` | both | Extensions to search for usages. Default: all files; a full sync uses the saved list |
@@ -513,9 +563,11 @@ jobs:
 | CLI | CurlyDots server | Result |
 |-----|------------------|--------|
 | 0.2.0 or newer | With source uploads | Everything on this page |
-| 0.2.0 or newer | Older | `push` and `sync` stop before they write anything |
+| 0.2.0 or newer | Older | `push`, `sync` and `initial-import` stop before they write anything |
 | 0.1.26 or older | With source uploads, CDN project | `push` and `sync` work as before and never archive |
 | 0.1.26 or older | With source uploads, GitHub project | Refused, because these versions do not report their branch |
+
+`--source-formality` needs CLI 0.2.0. Older versions of the CLI declare only the language. They are refused when that could mean several variants, and they also exit with code 0 when they find nothing to upload, whatever the source language is.
 
 ## Workflow
 

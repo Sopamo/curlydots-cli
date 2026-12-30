@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { getAvailableParsers, getParser } from '../../parsers';
-import { validateIdempotencyKey } from './source-command';
+import { validateIdempotencyKey, validateSourceFormality } from './source-command';
 
 export interface SyncArgs {
   teamSlug: string;
@@ -11,6 +11,7 @@ export interface SyncArgs {
   /** Empty for a full sync, which uses the saved source paths. */
   translationsDirs: string[];
   source: string;
+  sourceFormality?: string;
   /** Undefined unless passed: a full sync then uses the saved parser. */
   parser?: string;
   parserFile?: string;
@@ -32,6 +33,7 @@ export function parseSyncArgs(args: string[]): SyncArgs {
       repo: { type: 'string' },
       'translations-dir': { type: 'string', short: 'd', multiple: true },
       source: { type: 'string', short: 's' },
+      'source-formality': { type: 'string' },
       parser: { type: 'string', short: 'p' },
       'parser-file': { type: 'string' },
       extensions: { type: 'string', short: 'e' },
@@ -48,6 +50,7 @@ export function parseSyncArgs(args: string[]): SyncArgs {
     repoPath: values.repo ?? '',
     translationsDirs: values['translations-dir'] ?? [],
     source: values.source ?? '',
+    sourceFormality: values['source-formality'],
     parser: values.parser || undefined,
     parserFile: values['parser-file'],
     extensions: (values.extensions ?? '')
@@ -84,6 +87,7 @@ export function validateSyncArgs(args: SyncArgs): string[] {
   if (!args.source) {
     errors.push('Missing required option: --source');
   }
+  errors.push(...validateSourceFormality(args.sourceFormality));
 
   for (const path of args.translationsDirs) {
     // An unset variable in a script must not turn a selection into a full sync.
@@ -140,6 +144,8 @@ OPTIONS:
   --repo <path>                  Repository root. It does not select anything (required)
   -d, --translations-dir <path>  Sync only this directory or source file (repeatable, supports globs)
   -s, --source <lang>            Source language folder/code inside each translations dir, e.g. en (required)
+  --source-formality <value>     formal, informal or neutral. Needed when the project uses several variants of the
+                                 source language. The folder names de_formal and de_informal already say it
   -p, --parser <name>            Parser to use [default: node-module, or the saved parser in a full sync]
   --parser-file <path>           Load parser module from file (.js/.ts) [default: the saved file in a full sync]
   -e, --extensions <list>        File extensions to search for usages [default: all files, or the saved ones in a full sync]
@@ -147,6 +153,10 @@ OPTIONS:
   --api-token <token>            API token override
   --idempotency-key <key>        Repeat a sync whose result you did not receive. Accepts the printed operation ID
   -h, --help                     Show this help message
+
+SOURCE LANGUAGE:
+  An upload is refused when --source is not the source language of the project. After you switch the source
+  language, change --source here and in your CI, and check that the parser reads the files of the new language.
 
 BRANCHES:
   A project that delivers through GitHub only accepts its source branch, main by default. The branch comes
