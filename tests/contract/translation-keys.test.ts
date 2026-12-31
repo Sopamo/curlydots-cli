@@ -16,7 +16,10 @@ const originalAuthService = { ...authServiceModule };
 
 class FakeClient extends HttpClient {
   public getCalls: Array<{ path: string; token?: string }> = [];
-  public postCalls: Array<{ path: string; token?: string; body?: unknown }> = [];
+  public postCalls: Array<{ path: string; token?: string; retry?: boolean; body?: unknown }> = [];
+  public deleteCalls: Array<{ path: string; token?: string; retry?: boolean }> = [];
+  public nextPostResponse: unknown = undefined;
+  public nextDeleteResponse: unknown = undefined;
 
   constructor() {
     super({ baseUrl: 'https://curlydots.com', timeout: 1000, retries: 0 });
@@ -32,8 +35,22 @@ class FakeClient extends HttpClient {
     body?: B,
     options?: HttpRequestOptions,
   ): Promise<T> {
-    this.postCalls.push({ path, token: options?.token, body });
-    return undefined as T;
+    this.postCalls.push({
+      path,
+      token: options?.token,
+      ...(options?.retry !== undefined ? { retry: options.retry } : {}),
+      body,
+    });
+    return this.nextPostResponse as T;
+  }
+
+  override async delete<T>(path: string, options?: HttpRequestOptions): Promise<T> {
+    this.deleteCalls.push({
+      path,
+      token: options?.token,
+      ...(options?.retry !== undefined ? { retry: options.retry } : {}),
+    });
+    return this.nextDeleteResponse as T;
   }
 }
 
@@ -177,5 +194,69 @@ describe('contract/translation-keys', () => {
 
     expect(token).toBe('shared-token');
     expect(getCliAccessTokenMock).toHaveBeenCalledWith('/tmp/project', config);
+  });
+
+  it('queues AI translations for selected keys via the translate endpoint', async () => {
+    const { translateTranslationKeys } = await import('../../src/services/api/translation-keys');
+    const client = new FakeClient();
+    client.nextPostResponse = {
+      data: {
+        queued_translations: 2,
+        queued_keys: 1,
+        languages: ['de', 'fr'],
+        skipped_already_in_progress: 0,
+        skipped_existing: 0,
+        skipped_missing_source: 0,
+      },
+    };
+
+    const result = await translateTranslationKeys(client, 'project-123', 'token-abc', {
+      keys: ['nav.home'],
+      languages: ['de', 'fr'],
+      mode: 'overwrite_ai',
+    });
+
+    expect(result.queued_translations).toBe(2);
+    expect(client.postCalls).toEqual([
+      {
+        path: '/api/projects/project-123/translation-keys/translate',
+        token: 'token-abc',
+        retry: false,
+        body: {
+          keys: ['nav.home'],
+          languages: ['de', 'fr'],
+          mode: 'overwrite_ai',
+        },
+      },
+    ]);
+  });
+
+  it('deletes a translation key using URL-encoded query parameters without automatic retries', async () => {
+    const { deleteTranslationKey } = await import('../../src/services/api/translation-keys');
+    const client = new FakeClient();
+    client.nextDeleteResponse = {
+      data: {
+        id: 'key-uuid-1',
+        key: 'pages/home.title',
+        deleted: true,
+      },
+    };
+
+    const result = await deleteTranslationKey(client, 'project-123', 'token-abc', {
+      key: 'pages/home.title',
+    });
+
+    expect(result).toEqual({
+      id: 'key-uuid-1',
+      key: 'pages/home.title',
+      deleted: true,
+    });
+    expect(client.deleteCalls).toEqual([
+      {
+        path: '/api/projects/project-123/translation-keys?key=pages%2Fhome.title',
+        token: 'token-abc',
+        retry: false,
+      },
+    ]);
   });
 });

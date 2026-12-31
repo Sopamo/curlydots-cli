@@ -22,6 +22,7 @@ export interface HttpRequestOptions {
   token?: string;
   headers?: Record<string, string>;
   acceptStatuses?: number[];
+  retry?: boolean;
   onResponse?: (response: Response) => void;
 }
 
@@ -119,6 +120,10 @@ export class HttpClient {
     return this.request<T>('POST', path, body, options);
   }
 
+  async delete<T>(path: string, options?: HttpRequestOptions): Promise<T> {
+    return this.request<T>('DELETE', path, undefined, options);
+  }
+
   private async request<T>(
     method: HttpMethod,
     path: string,
@@ -189,7 +194,7 @@ export class HttpClient {
       return JSON.parse(responseBody) as T;
     };
 
-    return this.retry(async () => {
+    const executeAttempt = async (): Promise<T> => {
       try {
         return await requestWithTimeout((signal) => attemptRequest(signal), this.timeout);
       } catch (error) {
@@ -201,7 +206,13 @@ export class HttpClient {
           category: 'system',
         });
       }
-    });
+    };
+
+    if (options.retry === false) {
+      return executeAttempt();
+    }
+
+    return this.retry(executeAttempt);
   }
 
   private async retry<T>(fn: (attempt: number) => Promise<T>): Promise<T> {
