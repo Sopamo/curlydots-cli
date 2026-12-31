@@ -90,10 +90,10 @@ export function parseTranslateArgs(args: string[]): TranslateConfig {
  */
 export function printTranslateHelp(): void {
   console.log(`
-aitranslate translate - Translate CSV file using AI
+curlydots translate - Translate CSV file using AI
 
 USAGE:
-  aitranslate translate <csv-file> [options]
+  curlydots translate <csv-file> [options]
 
 ARGUMENTS:
   <csv-file>    CSV file with missing translations (from extract command)
@@ -110,9 +110,9 @@ ENVIRONMENT:
   OPENAI_API_KEY    Required. Your OpenAI API key.
 
 EXAMPLES:
-  aitranslate translate missing-translations.csv
-  aitranslate translate input.csv --output translated.csv --concurrency 10
-  aitranslate translate input.csv --force --yes
+  curlydots translate missing-translations.csv
+  curlydots translate input.csv --output translated.csv --concurrency 10
+  curlydots translate input.csv --force --yes
 `);
 }
 
@@ -452,7 +452,7 @@ export async function translateCommand(args: string[]): Promise<void> {
     for (const e of errors.slice(1)) {
       console.error('      ', e);
     }
-    console.error('\nRun "aitranslate translate --help" for usage information.');
+    console.error('\nRun "curlydots translate --help" for usage information.');
     process.exit(1);
   }
 

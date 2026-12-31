@@ -2,7 +2,6 @@
  * Extract Command
  *
  * Find missing translations with code context and export to CSV.
- * This is the original aitranslate functionality moved to a subcommand.
  */
 
 import { existsSync } from 'node:fs';
@@ -81,10 +80,10 @@ export function parseExtractArgs(args: string[]): ExtractArgs {
  */
 export function printExtractHelp(): void {
   console.log(`
-aitranslate extract - Find missing translations with code context
+curlydots extract - Find missing translations with code context
 
 USAGE:
-  aitranslate extract <repo-path> [options]
+  curlydots extract <repo-path> [options]
 
 ARGUMENTS:
   <repo-path>    Path to the repository to analyze
@@ -99,8 +98,8 @@ OPTIONS:
   -h, --help                    Show this help message
 
 EXAMPLES:
-  aitranslate extract ./my-app -s en -t de -d src/translations
-  aitranslate extract /path/to/repo --source en --target fr --translations-dir locales --translations-dir modules/shared/locales --output report.csv
+  curlydots extract ./my-app -s en -t de -d src/translations
+  curlydots extract /path/to/repo --source en --target fr --translations-dir locales --translations-dir modules/shared/locales --output report.csv
 
 PARSERS:
   ${getAvailableParsers().join(', ') || 'node-module'}
@@ -253,7 +252,7 @@ export async function runExtract(args: string[]): Promise<void> {
     for (const e of errors.slice(1)) {
       console.error('      ', e);
     }
-    console.error('\nRun "aitranslate extract --help" for usage information.');
+    console.error('\nRun "curlydots extract --help" for usage information.');
     process.exit(1);
   }
 

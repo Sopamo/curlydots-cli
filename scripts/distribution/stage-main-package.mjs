@@ -135,7 +135,7 @@ export function buildMainPackageManifest(baseManifest, version, platformPackages
       postinstall: 'node install.cjs',
     },
     optionalDependencies,
-    files: ['bin', 'install.cjs', 'README.md'],
+    files: ['bin', 'install.cjs', 'README.md', 'LICENSE'],
     publishConfig: {
       access: 'public',
     },
@@ -143,6 +143,10 @@ export function buildMainPackageManifest(baseManifest, version, platformPackages
 
   if (baseManifest.description) {
     manifest.description = baseManifest.description;
+  }
+
+  if (baseManifest.homepage) {
+    manifest.homepage = baseManifest.homepage;
   }
 
   if (baseManifest.repository) {
@@ -187,6 +191,7 @@ export function stageMainPackage({
     path.join(stagingDir, 'bin', 'curlydots.exe'),
   );
   copyFileSync(path.join(resolvedPackageRoot, 'README.md'), path.join(stagingDir, 'README.md'));
+  copyFileSync(path.join(resolvedPackageRoot, 'LICENSE'), path.join(stagingDir, 'LICENSE'));
 
   const publishManifest = buildMainPackageManifest(baseManifest, version, platformPackages);
   writeFileSync(

@@ -83,10 +83,10 @@ export function validateImportArgs(args: ImportArgs): string | null {
 export function printImportHelp(): void {
   const parsers = getAvailableParsers().join(', ');
   console.log(`
-aitranslate import - Import translated CSV back into translation files
+curlydots import - Import translated CSV back into translation files
 
 USAGE:
-  aitranslate import <csv-file> [options]
+  curlydots import <csv-file> [options]
 
 ARGUMENTS:
   <csv-file>    Path to translated CSV file (output from 'translate' command)
@@ -100,13 +100,13 @@ AVAILABLE PARSERS:
   ${parsers}
 
 EXAMPLES:
-  aitranslate import translated.csv -d src/translations
-  aitranslate import ./output/translations-de.csv -d locales -p node-module
+  curlydots import translated.csv -d src/translations
+  curlydots import ./output/translations-de.csv -d locales -p node-module
 
 WORKFLOW:
-  1. Extract missing translations:  aitranslate extract ./repo -s en -t de -d translations
-  2. Translate with AI:             aitranslate translate missing.csv
-  3. Import translations:           aitranslate import translated.csv -d translations
+  1. Extract missing translations:  curlydots extract ./repo -s en -t de -d translations
+  2. Translate with AI:             curlydots translate missing.csv
+  3. Import translations:           curlydots import translated.csv -d translations
 `);
 }
 
