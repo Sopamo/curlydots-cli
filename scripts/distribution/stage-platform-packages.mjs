@@ -129,7 +129,7 @@ export function buildPlatformPackageManifest(baseManifest, target, version) {
     private: false,
     os: [target.os],
     cpu: [target.cpu],
-    files: ['bin', 'README.md'],
+    files: ['bin', 'README.md', 'LICENSE'],
     publishConfig: {
       access: 'public',
     },
@@ -219,6 +219,7 @@ export function stagePlatformPackages({
       createPlatformPackageReadme(target),
       'utf8',
     );
+    copyFileSync(path.join(resolvedPackageRoot, 'LICENSE'), path.join(targetStagingDir, 'LICENSE'));
     mkdirSync(npmCacheDir, { recursive: true });
     const packOutput = run('npm', ['pack', '--json', '--pack-destination', resolvedOutputDir], {
       cwd: targetStagingDir,

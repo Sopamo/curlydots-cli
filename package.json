@@ -2,6 +2,7 @@
   "name": "@curlydots/cli",
   "version": "0.1.0",
   "description": "CLI tool to analyze translation files and find missing translations with code context",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/Sopamo/curlydots-cli"
@@ -14,7 +15,8 @@
   "files": [
     "bin",
     "scripts/distribution/install-native-binary.cjs",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public"

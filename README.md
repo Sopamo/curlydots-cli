@@ -486,6 +486,10 @@ registerParser(myParser);
 
 3. Use: `--parser my-parser`
 
+## Issues, not pull requests
+
+Please [open an issue](../../issues) for bugs, questions and ideas. We do not accept pull requests or other code contributions.
+
 ## License
 
-MIT
+[MIT](LICENSE)
