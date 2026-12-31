@@ -8,8 +8,10 @@ import { printProjectsHelp, projectsCommand } from '../commands/projects';
 import { translateCommand } from '../commands/translate';
 import { runTranslationsInitialImport } from '../commands/translations/initial-import';
 import { runTranslationsPush } from '../commands/translations/push';
+import { runTranslationsRemove } from '../commands/translations/remove';
 import { runTranslationsStatus } from '../commands/translations/status';
 import { runTranslationsSync } from '../commands/translations/sync';
+import { runTranslationsTranslate } from '../commands/translations/translate';
 import { globalLogger } from '../utils/logger';
 
 export type CommandHandler = (args: string[]) => Promise<void>;
@@ -69,6 +71,8 @@ const commandMap: Record<string, CommandHandler> = {
   'translations initial-import': async (args) => runTranslationsInitialImport(args),
   'translations push': async (args) => runTranslationsPush(args),
   'translations sync': async (args) => runTranslationsSync(args),
+  'translations translate': async (args) => runTranslationsTranslate(args),
+  'translations remove': async (args) => runTranslationsRemove(args),
   'translations status': async (args) => runTranslationsStatus(args),
 };
 
@@ -101,6 +105,8 @@ Commands:
   translations initial-import  One-time onboarding import of existing translations
   translations push      Add new source keys; --update-changed also updates texts. Never removes keys
   translations sync      Sync all saved source paths and archive missing keys, or sync a selection
+  translations translate Queue AI batch translations for specific keys
+  translations remove    Permanently delete a translation key from a project
   translations status    Check translation push status
   extract                Find missing translations
   translate              Translate CSV using AI

@@ -66,6 +66,8 @@ curlydots <command> [options]
 | `translations initial-import` | One-time onboarding import of existing source and target translations with glossary generation and quality checks |
 | `translations push` | Add new source keys. With `--update-changed`, also update changed source texts. Never removes a key |
 | `translations sync` | Bring CurlyDots in line with the repository. Without `--translations-dir` it also archives keys that are gone |
+| `translations translate` | Queue AI batch translations for specific keys |
+| `translations remove` | Permanently delete a translation key from a project |
 | `translations status` | Check status of a push request |
 | `extract` | Find missing translations with code context and export to CSV |
 | `translate` | Translate a CSV file using AI (OpenAI) |

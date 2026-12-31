@@ -2,12 +2,17 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { getParser, type Parser } from '../../../src/parsers';
+import { getParser, type Parser, registerParser } from '../../../src/parsers';
+import { jsonParser } from '../../../src/parsers/json';
+import { nodeModuleParser } from '../../../src/parsers/node-module';
 import { catalogFileMatcher, scanSource } from '../../../src/services/source-upload/scan';
 
 let repo = '';
 
 beforeEach(async () => {
+  // Other test files empty the shared registry.
+  registerParser(nodeModuleParser);
+  registerParser(jsonParser);
   repo = await mkdtemp(join(tmpdir(), 'curlydots-scan-'));
 });
 

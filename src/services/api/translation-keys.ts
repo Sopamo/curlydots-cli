@@ -156,4 +156,86 @@ export async function uploadInitialImport(
   };
 }
 
+export type TranslateKeysMode = 'missing_only' | 'overwrite_ai';
+
+export interface TranslateKeysRequest {
+  keys?: string[];
+  keyIds?: string[];
+  languages?: string[];
+  mode?: TranslateKeysMode;
+}
+
+export interface TranslateKeysResult {
+  queued_translations: number;
+  queued_keys: number;
+  languages: string[];
+  skipped_already_in_progress: number;
+  skipped_existing: number;
+  skipped_missing_source: number;
+}
+
+export interface TranslateKeysResponse {
+  data: TranslateKeysResult;
+}
+
+export interface DeleteTranslationKeyResult {
+  id: string;
+  key: string;
+  deleted: boolean;
+}
+
+export interface DeleteTranslationKeyResponse {
+  data: DeleteTranslationKeyResult;
+}
+
+export async function translateTranslationKeys(
+  client: HttpClient,
+  projectUuid: string,
+  token: string,
+  request: TranslateKeysRequest,
+): Promise<TranslateKeysResult> {
+  const payload: Record<string, unknown> = {};
+  if (request.keys && request.keys.length > 0) {
+    payload.keys = request.keys;
+  }
+  if (request.keyIds && request.keyIds.length > 0) {
+    payload.key_ids = request.keyIds;
+  }
+  if (request.languages && request.languages.length > 0) {
+    payload.languages = request.languages;
+  }
+  if (request.mode) {
+    payload.mode = request.mode;
+  }
+
+  const response = await client.post<TranslateKeysResponse>(
+    `/api/projects/${encodeURIComponent(projectUuid)}/translation-keys/translate`,
+    payload,
+    { token, retry: false },
+  );
+
+  return response.data;
+}
+
+export async function deleteTranslationKey(
+  client: HttpClient,
+  projectUuid: string,
+  token: string,
+  target: { key?: string; keyId?: string },
+): Promise<DeleteTranslationKeyResult> {
+  const params = new URLSearchParams();
+  if (target.keyId) {
+    params.set('key_id', target.keyId);
+  } else if (target.key) {
+    params.set('key', target.key);
+  }
+
+  const response = await client.delete<DeleteTranslationKeyResponse>(
+    `/api/projects/${encodeURIComponent(projectUuid)}/translation-keys?${params.toString()}`,
+    { token, retry: false },
+  );
+
+  return response.data;
+}
+
 import type { CliConfig } from '../../config/cli-config';
