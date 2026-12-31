@@ -159,6 +159,7 @@ USAGE:
   It imports existing source and target texts without overwriting stored values, builds a
   project glossary, runs quality checks on the imported translations, and auto-translates
   any remaining missing keys. For day-to-day updates, use "curlydots translations push".
+  Imported translations show as "Imported" in the admin app and are protected like manual edits.
 
 OPTIONS:
   --project <uuid>               Project UUID (optional, falls back to selected project)

@@ -192,6 +192,8 @@ Need a refresher on the available sub-commands? Run `curlydots projects --help` 
 
 One-time onboarding command for repositories that already contain target-language translations. It imports source keys and existing translations without overwriting stored wording, generates a project glossary from your established terminology, runs deterministic and high-impact AI quality checks on the imported translations, and auto-translates any remaining missing keys.
 
+Imported translations show the status **Imported** in the admin app and are protected like manual edits: automatic translation keeps them until the source text changes. Translations that already existed keep their wording and status, also when you run the command again.
+
 > Use `translations initial-import` once during onboarding. For day-to-day updates and CI, use `curlydots translations push`.
 
 ```bash
