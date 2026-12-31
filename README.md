@@ -1,21 +1,38 @@
 # CurlyDots CLI
 
-AI-powered CLI tool for translation management. Extract missing translations, translate using AI, and import translations back into your codebase.
+Push your app's texts to [CurlyDots](https://curlydots.com) from your terminal or CI. CurlyDots translates them with the code around each key as context, then delivers the results through its CDN or a GitHub pull request.
+
+[Documentation](https://docs.curlydots.com) · [Quickstart](https://docs.curlydots.com/getting-started/quickstart/) · [Pricing](https://curlydots.com/pricing)
+
+## Quick start
+
+You need a [CurlyDots account](https://app.curlydots.com/signup) and a project.
+
+```bash
+npm i -g --allow-scripts=@curlydots/cli @curlydots/cli
+
+curlydots auth login
+curlydots projects select
+
+# Run from your repository root
+curlydots translations push --repo . --translations-dir src/locales --source en --parser json
+```
+
+If your app already has translations, run [`translations initial-import`](#initial-import-command-existing-projects) once instead of the first push.
 
 ## Features
 
-- **Extract Missing Translations**: Compare source and target language files to identify untranslated keys with code context
-- **AI Translation**: Translate missing keys using OpenAI GPT with code and translation context
-- **Import Translations**: Import translated CSV back into your translation file structure *(coming soon)*
-- **Code Context Collection**: Search codebase for usages of each missing key with surrounding code
-- **Translation Context**: Find related translations to help AI understand terminology patterns
-- **Pluggable Parsers**: Extensible architecture for different translation file formats
+- **Push and sync:** upload new source texts together with the code that uses them
+- **Initial import:** bring in existing translations, generate a glossary and check their quality
+- **CI-friendly:** authenticate with an API token instead of a browser
+- **Any file format:** built-in `json` and `node-module` parsers, or your own [parser file](https://docs.curlydots.com/cli/parsers/)
+- **Local CSV workflow:** `extract`, `translate` and `import` work without a CurlyDots account, using your own OpenAI API key
 
 ## Installation
 
 ```bash
 # Global install from npm (recommended)
-npm i -g @curlydots/cli
+npm i -g --allow-scripts=@curlydots/cli @curlydots/cli
 
 # Verify installation
 curlydots --version
@@ -29,7 +46,7 @@ and wires `curlydots` to a native Bun-compiled executable.
 
 ```bash
 # Clone the repository
-git clone <repo-url> curlydots-cli
+git clone https://github.com/curlydotshq/curlydots-cli.git
 cd curlydots-cli
 
 # Install dependencies (requires Bun.js)
@@ -225,7 +242,7 @@ curlydots translations initial-import \
 Find missing translations with code context and export to CSV.
 
 ```bash
-aitranslate extract <repo-path> [options]
+curlydots extract <repo-path> [options]
 ```
 
 ### Required Options
@@ -248,13 +265,13 @@ aitranslate extract <repo-path> [options]
 
 ```bash
 # Basic usage
-aitranslate extract ./my-project -s en -t de -d src/translations
+curlydots extract ./my-project -s en -t de -d src/translations
 
 # Custom output path
-aitranslate extract ./my-project -s en -t fr -d locales -o ./reports/missing-fr.csv
+curlydots extract ./my-project -s en -t fr -d locales -o ./reports/missing-fr.csv
 
 # Limit file extensions to search
-aitranslate extract ./my-project -s en -t es -d i18n -e .vue,.ts
+curlydots extract ./my-project -s en -t es -d i18n -e .vue,.ts
 ```
 
 ---
@@ -264,7 +281,7 @@ aitranslate extract ./my-project -s en -t es -d i18n -e .vue,.ts
 Translate a CSV file using OpenAI. Requires `OPENAI_API_KEY` environment variable.
 
 ```bash
-aitranslate translate <csv-file> [options]
+curlydots translate <csv-file> [options]
 ```
 
 ### Options
@@ -281,16 +298,16 @@ aitranslate translate <csv-file> [options]
 
 ```bash
 # Basic translation
-aitranslate translate missing-translations.csv
+curlydots translate missing-translations.csv
 
 # Custom output with higher concurrency
-aitranslate translate input.csv --output translated.csv --concurrency 10
+curlydots translate input.csv --output translated.csv --concurrency 10
 
 # Force re-translate all rows
-aitranslate translate input.csv --force --yes
+curlydots translate input.csv --force --yes
 
 # Enable reasoning traces for debugging
-aitranslate translate input.csv --traces
+curlydots translate input.csv --traces
 ```
 
 ---
@@ -300,7 +317,7 @@ aitranslate translate input.csv --traces
 Import translated CSV back into your translation file structure. This completes the translation workflow by writing AI-translated values back to your translation files.
 
 ```bash
-aitranslate import <csv-file> [options]
+curlydots import <csv-file> [options]
 ```
 
 ### Options
@@ -315,10 +332,10 @@ aitranslate import <csv-file> [options]
 
 ```bash
 # Import translations
-aitranslate import translated.csv -d src/translations
+curlydots import translated.csv -d src/translations
 
 # With explicit parser
-aitranslate import translated.csv -d src/translations -p node-module
+curlydots import translated.csv -d src/translations -p node-module
 ```
 
 ### Behavior
@@ -382,7 +399,7 @@ Config caveat: `translations push` resolves project, config, and auth files from
 | `--translations-dir <path>` | Path inside `--repo` where translation files live; repeatable and can use globs (required) |
 | `--source <lang>` | Source language folder/code inside each translations directory, for example `en` (required) |
 | `--parser <name>` | Parser that matches how your translations are stored, for example `node-module` (default: node-module) |
-| `--api-host <url>` | API host (default: https://curlydots.com) |
+| `--api-host <url>` | API host (default: the configured `apiEndpoint`, `https://api.curlydots.com/api`) |
 | `--api-token <token>` | API token override (optional if logged in) |
 | `--extensions <list>` | Comma-separated extensions to scan (default: all files) |
 | `--batch-size <n>` | Upload batch size (default: 100) |
@@ -396,9 +413,9 @@ With `--update-changed`, the push also uploads changed texts. CurlyDots then rev
 
 All branches share the same translations. Use the flag only on the branch your translations follow, usually in CI after a merge to `main`. On a feature branch or an outdated checkout it would replace the current texts with unmerged or old ones.
 
-## Workflow
+## Local CSV Workflow
 
-The typical translation workflow is:
+Without a CurlyDots account, you can translate files locally:
 
 1. **Extract** - Find missing translations and export to CSV with context
 2. **Translate** - Use AI to translate the CSV (or translate manually)
@@ -406,14 +423,14 @@ The typical translation workflow is:
 
 ```bash
 # Step 1: Extract missing translations
-aitranslate extract ./my-app -s en -t de -d src/i18n -o missing.csv
+curlydots extract ./my-app -s en -t de -d src/i18n -o missing.csv
 
 # Step 2: Translate using AI
 export OPENAI_API_KEY="your-key"
-aitranslate translate missing.csv -o translated.csv
+curlydots translate missing.csv -o translated.csv
 
-# Step 3: Import translations back (coming soon)
-aitranslate import translated.csv -d src/i18n
+# Step 3: Import translations back
+curlydots import translated.csv -d src/i18n
 ```
 
 ## Output Format
@@ -437,7 +454,7 @@ The `translate` command adds one column to the CSV:
 
 | Column | Description |
 |--------|-------------|
-| `translated_value` | AI-generated translation
+| `translated_value` | AI-generated translation |
 
 ## Development
 

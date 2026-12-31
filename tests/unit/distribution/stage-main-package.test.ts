@@ -23,7 +23,7 @@ describe('distribution/stage-main-package', () => {
     const manifest = buildMainPackageManifest(
       {
         description: 'CurlyDots CLI',
-        repository: { type: 'git', url: 'https://github.com/Sopamo/curlydots-cli' },
+        repository: { type: 'git', url: 'https://github.com/curlydotshq/curlydots-cli' },
       },
       '1.4.0',
       PLATFORM_PACKAGE_NAMES.map((name) => ({ name })),
@@ -84,6 +84,8 @@ describe('distribution/stage-main-package', () => {
 
       expect(entries).toContain('package/bin/curlydots.exe');
       expect(entries).toContain('package/install.cjs');
+      expect(entries).toContain('package/LICENSE');
+      expect(manifest.license).toBe('MIT');
       expect(manifest.name).toBe('@curlydots/cli');
       expect(manifest.version).toBe('5.6.7');
       expect(manifest.bin.curlydots).toBe('bin/curlydots.exe');

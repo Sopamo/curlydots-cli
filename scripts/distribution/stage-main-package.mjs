@@ -145,6 +145,10 @@ export function buildMainPackageManifest(baseManifest, version, platformPackages
     manifest.description = baseManifest.description;
   }
 
+  if (baseManifest.homepage) {
+    manifest.homepage = baseManifest.homepage;
+  }
+
   if (baseManifest.repository) {
     manifest.repository = baseManifest.repository;
   }

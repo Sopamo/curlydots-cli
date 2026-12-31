@@ -55,6 +55,6 @@ describe('distribution/package-manifest', () => {
     const manifest = await loadPackageManifest();
 
     expect(manifest.repository?.type).toBe('git');
-    expect(manifest.repository?.url).toBe('https://github.com/Sopamo/curlydots-cli');
+    expect(manifest.repository?.url).toBe('https://github.com/curlydotshq/curlydots-cli');
   });
 });

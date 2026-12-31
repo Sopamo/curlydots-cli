@@ -1,11 +1,12 @@
 {
   "name": "@curlydots/cli",
   "version": "0.1.0",
-  "description": "CLI tool to analyze translation files and find missing translations with code context",
+  "description": "Push source texts with code context to CurlyDots and get AI translations that fit your app",
   "license": "MIT",
+  "homepage": "https://curlydots.com",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Sopamo/curlydots-cli"
+    "url": "https://github.com/curlydotshq/curlydots-cli"
   },
   "type": "module",
   "private": false,
