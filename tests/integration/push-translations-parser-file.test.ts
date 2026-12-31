@@ -2,8 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-type FetchArgs = Parameters<typeof fetch>;
+import { fakeSourceServer } from '../support/source-server';
 
 mock.module('../../src/config/cli-config', () => ({
   loadCliConfig: () => ({
@@ -242,29 +241,13 @@ export default {
 describe('integration/push-translations parser-file', () => {
   const originalFetch = globalThis.fetch;
   let tempDir = '';
-  const fetchCalls: Array<{ input: FetchArgs[0]; init?: FetchArgs[1] }> = [];
-  const fetchMock = mock(async (...args: FetchArgs) => {
-    const [input, init] = args;
-    fetchCalls.push({ input, init });
-    const method = init?.method ?? 'GET';
-    if (method === 'GET') {
-      return new Response(JSON.stringify({ data: { keys: [] } }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-    return new Response(JSON.stringify({}), {
-      status: 201,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  });
+  let server = fakeSourceServer();
 
   beforeEach(async () => {
     tempDir = await mkdtemp(join(tmpdir(), 'curlydots-parser-file-push-'));
-    fetchCalls.length = 0;
-    fetchMock.mockClear();
+    server = fakeSourceServer();
     process.exitCode = 0;
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    globalThis.fetch = server.fetch;
   });
 
   afterEach(async () => {
@@ -295,13 +278,7 @@ describe('integration/push-translations parser-file', () => {
       'token-abc',
     ]);
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const postCall = fetchCalls.find((call) => (call.init?.method ?? 'GET') !== 'GET');
-    const body = JSON.parse((postCall?.init?.body as string) ?? '{}') as {
-      entries?: Array<{ translationKey: string }>;
-    };
-
-    const pushedKeys = (body.entries ?? []).map((item) => item.translationKey).sort();
+    const pushedKeys = Object.keys(server.texts()).sort();
     expect(pushedKeys).toEqual(['common.greeting', 'common.nested.cta', 'errors.notFound']);
   });
 
@@ -325,13 +302,7 @@ describe('integration/push-translations parser-file', () => {
       'token-abc',
     ]);
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const postCall = fetchCalls.find((call) => (call.init?.method ?? 'GET') !== 'GET');
-    const body = JSON.parse((postCall?.init?.body as string) ?? '{}') as {
-      entries?: Array<{ translationKey: string }>;
-    };
-
-    const pushedKeys = (body.entries ?? []).map((item) => item.translationKey).sort();
+    const pushedKeys = Object.keys(server.texts()).sort();
     expect(pushedKeys).toEqual([
       'screens.auth.login.button',
       'screens.home.index.subtitle',

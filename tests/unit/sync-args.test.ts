@@ -22,9 +22,9 @@ describe('commands/translations/sync-args', () => {
       teamSlug: 'team-a',
       projectSlug: 'project-a',
       repoPath: TEST_REPO,
-      translationsDir: 'translations',
+      translationsDirs: ['translations'],
       source: 'en',
-      parser: 'node-module',
+      parser: undefined,
       parserFile: undefined,
       extensions: [],
       apiHost: '',
@@ -53,7 +53,7 @@ describe('commands/translations/sync-args', () => {
       teamSlug: 'team-a',
       projectSlug: 'project-a',
       repoPath: TEST_REPO,
-      translationsDir: 'translations',
+      translationsDirs: ['translations'],
       source: 'en',
       parser: 'node-module',
       parserFile: 'custom-parser.ts',
@@ -83,7 +83,7 @@ describe('commands/translations/sync-args', () => {
     ]);
 
     expect(args).toMatchObject({
-      translationsDir: 'translations',
+      translationsDirs: ['translations'],
       source: 'en',
       parser: 'node-module',
       extensions: ['.ts', '.vue'],

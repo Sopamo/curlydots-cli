@@ -1,10 +1,13 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Parser } from '../types';
-import { applyCatalogValues, indexCatalog } from './json-catalog.mjs';
+import { applyCatalogValues, indexCatalog, listDefinitions } from './json-catalog.mjs';
 
 async function readCatalog(file: string): Promise<Record<string, unknown>> {
-  const raw = await readFile(file, 'utf8');
+  return parseCatalog(file, await readFile(file, 'utf8'));
+}
+
+function parseCatalog(file: string, raw: string): Record<string, unknown> {
   try {
     return JSON.parse(raw);
   } catch (error) {
@@ -16,9 +19,26 @@ async function readCatalog(file: string): Promise<Record<string, unknown>> {
 export const jsonParser: Parser = {
   name: 'json',
 
-  async export(langDir) {
+  async export(langDir, options) {
     const file = `${langDir}.json`;
-    const { values, skipped } = indexCatalog(await readCatalog(file));
+    const raw = await readFile(file, 'utf8');
+    const catalog = parseCatalog(file, raw);
+
+    // The caller compares repeated keys itself, which indexCatalog would refuse.
+    if (options?.onDefinition) {
+      const definitions = listDefinitions(raw);
+      options.onFile?.(file);
+      for (const definition of definitions) {
+        options.onDefinition({ filePath: file, ...definition });
+      }
+      return new Map(
+        definitions.flatMap(({ key, value }) =>
+          value === null ? [] : [[key, value] as [string, string]],
+        ),
+      );
+    }
+
+    const { values, skipped } = indexCatalog(catalog);
     for (const key of skipped) {
       console.warn(`Warning: Key '${key}' in ${file} is not a string, skipping`);
     }

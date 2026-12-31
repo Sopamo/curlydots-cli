@@ -44,7 +44,12 @@ export function clearParsers(): void {
 }
 
 // Re-export Parser types for convenience
-export type { Parser, ParserExportError, ParserExportOptions } from '../types';
+export type {
+  Parser,
+  ParserDefinition,
+  ParserExportError,
+  ParserExportOptions,
+} from '../types';
 
 // Import and register built-in parsers
 import { jsonParser } from './json';

@@ -103,8 +103,8 @@ Commands:
   auth status            Display stored authentication info
   projects               List available projects
   translations initial-import  One-time onboarding import of existing translations
-  translations push      Push translation payload to backend
-  translations sync      Sync default-language keys with backend
+  translations push      Add new source keys; --update-changed also updates texts. Never removes keys
+  translations sync      Sync all saved source paths and archive missing keys, or sync a selection
   translations translate Queue AI batch translations for specific keys
   translations remove    Permanently delete a translation key from a project
   translations status    Check translation push status

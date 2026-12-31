@@ -7,6 +7,7 @@ import { findCommonAncestorDirectory } from '../../config/config-paths';
 import { getCurrentProject } from '../../config/project-config';
 import { getParser } from '../../parsers';
 import { loadParserFromFile } from '../../parsers/parser-file-loader';
+import { fetchSourceConfiguration } from '../../services/api/source-ingestion';
 import {
   type InitialImportEntryPayload,
   resolveAuthToken,
@@ -14,6 +15,7 @@ import {
 } from '../../services/api/translation-keys';
 import { findContextForKeys } from '../../services/context-finder';
 import { HttpClient, HttpClientError } from '../../services/http/client';
+import { readSourceRevision } from '../../services/source-upload/revision';
 import { loadLanguageKeysFromTranslationsDir } from '../../services/translation-directory';
 import { buildTranslationKeyPayloads } from '../../services/translation-keys/payload-builder';
 import { configStore } from '../../stores';
@@ -199,6 +201,14 @@ export async function runTranslationsInitialImport(args: string[]): Promise<void
   });
 
   try {
+    const declared = { language: parsedArgs.source, formality: parsedArgs.sourceFormality };
+    await fetchSourceConfiguration(
+      client,
+      `/api/projects/${encodeURIComponent(projectUuid)}`,
+      token,
+      declared,
+    );
+
     globalLogger.info(
       `Parsing ${chalk.cyan(parsedArgs.source)} source keys using ${chalk.cyan(parser.name)} parser from ${chalk.bold(resolvedTranslationDirs.length)} ${plural(resolvedTranslationDirs.length, 'location')}...`,
     );
@@ -343,11 +353,12 @@ export async function runTranslationsInitialImport(args: string[]): Promise<void
       `Importing ${chalk.bold(entries.length)} ${plural(entries.length, 'key')} and ${chalk.bold(targetTranslations.size)} target ${plural(targetTranslations.size, 'language')}...`,
     );
 
+    const revision = readSourceRevision(resolvedPath);
     const result = await uploadInitialImport(
       client,
       projectUuid,
       token,
-      parsedArgs.source,
+      declared,
       entries,
       parsedArgs.batchSize,
       (progress) => {
@@ -358,6 +369,7 @@ export async function runTranslationsInitialImport(args: string[]): Promise<void
           globalLogger.info(line);
         }
       },
+      { checkout_branch: revision.checkoutBranch, ci_branch: revision.ciBranch },
     );
 
     if (process.stdout.isTTY) {

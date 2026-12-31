@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import * as authConfigModule from '../../src/config/auth-config';
 import * as cliConfigModule from '../../src/config/cli-config';
 import * as projectConfigModule from '../../src/config/project-config';
+import { fakeSourceServer } from '../support/source-server';
 
 const TEST_REPO = join(import.meta.dir, '../fixtures/sample-repo');
 type FetchArgs = Parameters<typeof fetch>;
@@ -39,17 +40,7 @@ describe('integration/push-translations-project-override', () => {
   const fetchMock = mock(async (...args: FetchArgs) => {
     const [input, init] = args;
     fetchCalls.push({ input, init });
-    const method = init?.method ?? 'GET';
-    if (method === 'GET') {
-      return new Response(JSON.stringify({ data: { keys: [] } }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-    return new Response(JSON.stringify({}), {
-      status: 201,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return fakeSourceServer().fetch(input, init);
   });
 
   beforeEach(() => {
@@ -111,10 +102,7 @@ describe('integration/push-translations-project-override', () => {
     expect(fetchCalls.length).toBeGreaterThan(0);
 
     const getCall = fetchCalls.find((call) => (call.init?.method ?? 'GET') === 'GET');
-    expect(getCall?.input).toContain('projects/selected-project-456/translation-keys');
-
-    const postCall = fetchCalls.find((call) => (call.init?.method ?? 'GET') !== 'GET');
-    expect(postCall?.input).toContain('projects/selected-project-456/translation-keys');
+    expect(getCall?.input).toContain('projects/selected-project-456/source-ingestion');
   });
 
   it('errors when no project is selected and --project not provided', async () => {
@@ -201,12 +189,8 @@ describe('integration/push-translations-project-override', () => {
     expect(fetchCalls.length).toBeGreaterThan(0);
 
     const getCall = fetchCalls.find((call) => (call.init?.method ?? 'GET') === 'GET');
-    expect(getCall?.input).toContain('projects/override-project-789/translation-keys');
-    expect(getCall?.input).not.toContain('projects/selected-project-456/translation-keys');
-
-    const postCall = fetchCalls.find((call) => (call.init?.method ?? 'GET') !== 'GET');
-    expect(postCall?.input).toContain('projects/override-project-789/translation-keys');
-    expect(postCall?.input).not.toContain('projects/selected-project-456/translation-keys');
+    expect(getCall?.input).toContain('projects/override-project-789/source-ingestion');
+    expect(getCall?.input).not.toContain('projects/selected-project-456/source-ingestion');
   });
 
   it('uses the common ancestor of resolved translation directories for project, config, and auth lookup', async () => {
@@ -245,27 +229,17 @@ describe('integration/push-translations-project-override', () => {
       'utf8',
     );
 
-    const requests: Array<{ method: string; path: string; authorization: string | null }> = [];
-    let uploadedKeys: string[] = [];
+    const source = fakeSourceServer({ configuration: { project_id: 'common-ancestor-project' } });
     const server = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
-      fetch: async (request) => {
-        requests.push({
+      fetch: async (request) =>
+        source.handle({
           method: request.method,
-          path: new URL(request.url).pathname,
-          authorization: request.headers.get('Authorization'),
-        });
-        if (request.method === 'POST') {
-          const body = (await request.json()) as { entries: Array<{ translationKey: string }> };
-          uploadedKeys = body.entries.map((entry) => entry.translationKey);
-          return Response.json(
-            { accepted: uploadedKeys.length, skipped: 0, duplicates: 0 },
-            { status: 201 },
-          );
-        }
-        return Response.json({ data: { keys: [] } });
-      },
+          url: request.url,
+          headers: request.headers,
+          body: await request.text(),
+        }),
     });
 
     try {
@@ -367,20 +341,16 @@ describe('integration/push-translations-project-override', () => {
         child.exited,
       ]);
       expect(exitCode, stderr).toBe(0);
-      expect(stdout).toContain('Uploaded: 3');
-      expect(requests).toEqual([
-        {
-          method: 'GET',
-          path: '/api/projects/common-ancestor-project/translation-keys',
-          authorization: 'Bearer project-token',
-        },
-        {
-          method: 'POST',
-          path: '/api/projects/common-ancestor-project/translation-keys',
-          authorization: 'Bearer project-token',
-        },
+      expect(stdout).toContain('Upload completed');
+      for (const { url, headers } of source.requests) {
+        expect(new URL(url).pathname).toStartWith('/api/projects/common-ancestor-project/');
+        expect(headers.get('Authorization')).toBe('Bearer project-token');
+      }
+      expect(Object.keys(source.texts()).sort()).toEqual([
+        'admin.publish',
+        'common.save',
+        'users.invite',
       ]);
-      expect(uploadedKeys.sort()).toEqual(['admin.publish', 'common.save', 'users.invite']);
     } finally {
       server.stop(true);
     }
@@ -425,7 +395,7 @@ describe('integration/push-translations-project-override', () => {
     expect(mockLoadCliConfig).toHaveBeenCalled();
     const getCall = fetchCalls.find((call) => (call.init?.method ?? 'GET') === 'GET');
     expect(getCall?.input).toContain(
-      'https://staging.curlydots.test/api/projects/project-123/translation-keys',
+      'https://staging.curlydots.test/api/projects/project-123/source-ingestion',
     );
   });
 
@@ -470,10 +440,10 @@ describe('integration/push-translations-project-override', () => {
     expect(mockLoadCliConfig).toHaveBeenCalled();
     const getCall = fetchCalls.find((call) => (call.init?.method ?? 'GET') === 'GET');
     expect(getCall?.input).toContain(
-      'https://override.curlydots.test/api/projects/project-123/translation-keys',
+      'https://override.curlydots.test/api/projects/project-123/source-ingestion',
     );
     expect(getCall?.input).not.toContain(
-      'https://configured.curlydots.test/api/projects/project-123/translation-keys',
+      'https://configured.curlydots.test/api/projects/project-123/source-ingestion',
     );
   });
 });

@@ -92,17 +92,10 @@ function findKeyInContent(content: string, key: string): number[] {
   return matches;
 }
 
-/**
- * Find all usages of a translation key in a directory
- * @param key - Translation key to search for
- * @param searchDir - Directory to search in
- * @returns Array of usage contexts (max 10)
- */
-export async function findKeyUsages(key: string, searchDir: string): Promise<UsageContext[]> {
+async function listSearchableFiles(searchDir: string): Promise<string[]> {
   const config = configStore.getState();
-  const contexts: UsageContext[] = [];
 
-  const searchableFiles = await listFilesRespectingGitIgnore(searchDir, (filePath) => {
+  return listFilesRespectingGitIgnore(searchDir, (filePath) => {
     const relativePath = filePath.replaceAll('\\', '/');
     if (relativePath.split('/').includes('.curlydots')) {
       return false;
@@ -127,6 +120,24 @@ export async function findKeyUsages(key: string, searchDir: string): Promise<Usa
 
     return config.extensions.some((extension) => relativePath.endsWith(extension));
   });
+}
+
+/**
+ * Find all usages of a translation key in a directory
+ * @param key - Translation key to search for
+ * @param searchDir - Directory to search in
+ * @param files - Files to search, when the caller listed them already
+ * @param onUnreadableFile - Called for files that exist but cannot be read
+ * @returns Array of usage contexts (max 10)
+ */
+export async function findKeyUsages(
+  key: string,
+  searchDir: string,
+  files?: string[],
+  onUnreadableFile?: (filePath: string) => void,
+): Promise<UsageContext[]> {
+  const contexts: UsageContext[] = [];
+  const searchableFiles = files ?? (await listSearchableFiles(searchDir));
 
   for (const filePath of searchableFiles) {
     if (contexts.length >= MAX_CONTEXTS_PER_KEY) break;
@@ -146,7 +157,12 @@ export async function findKeyUsages(key: string, searchDir: string): Promise<Usa
         const context = extractContext(lines, matchLine, filePath);
         contexts.push(context);
       }
-    } catch {}
+    } catch (error) {
+      // Git still lists a deleted file until the deletion is staged.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        onUnreadableFile?.(filePath);
+      }
+    }
   }
 
   return contexts;
@@ -166,23 +182,32 @@ export type ContextProgressCallback = (info: {
 
 const DEFAULT_CONCURRENCY = 10;
 
+export interface ContextSearchOptions {
+  isExcluded?: (filePath: string) => boolean;
+  onUnreadableFile?: (filePath: string) => void;
+}
+
 export async function findContextForKeys(
   missingKeys: Array<{ key: string; sourceValue: string }>,
   searchDir: string,
   onProgress?: ContextProgressCallback,
-  concurrency = DEFAULT_CONCURRENCY,
+  options: ContextSearchOptions = {},
 ): Promise<Array<{ key: string; sourceValue: string; contexts: UsageContext[] }>> {
   const analysis = analysisStore.getState();
   const results: Array<{ key: string; sourceValue: string; contexts: UsageContext[] }> = new Array(
     missingKeys.length,
   );
   let completed = 0;
+  if (missingKeys.length === 0) return [];
+  const files = (await listSearchableFiles(searchDir)).filter(
+    (file) => !options.isExcluded?.(file),
+  );
 
   async function processKey(index: number): Promise<void> {
     const item = missingKeys[index];
     if (!item) return;
 
-    const contexts = await findKeyUsages(item.key, searchDir);
+    const contexts = await findKeyUsages(item.key, searchDir, files, options.onUnreadableFile);
     results[index] = { key: item.key, sourceValue: item.sourceValue, contexts };
 
     completed += 1;
@@ -202,7 +227,9 @@ export async function findContextForKeys(
     }
   }
 
-  const workers = Array.from({ length: Math.min(concurrency, missingKeys.length) }, () => worker());
+  const workers = Array.from({ length: Math.min(DEFAULT_CONCURRENCY, missingKeys.length) }, () =>
+    worker(),
+  );
   await Promise.all(workers);
 
   return results.filter(Boolean);

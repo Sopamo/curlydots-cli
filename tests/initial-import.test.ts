@@ -94,17 +94,24 @@ describe('uploadInitialImport', () => {
       fakeClient,
       'proj-uuid',
       'token-123',
-      'en',
+      { language: 'en', formality: 'formal' },
       [
         { translationKey: 'a', sourceValue: 'A', translations: { de: 'A-de' } },
         { translationKey: 'b', sourceValue: 'B', translations: { de: 'B-de' } },
         { translationKey: 'c', sourceValue: 'C', translations: { de: 'C-de' } },
       ],
       2,
+      undefined,
+      { checkout_branch: 'main', ci_branch: null },
     );
 
     expect(calls).toHaveLength(2);
     expect(calls[0]?.path).toBe('/api/projects/proj-uuid/translations/initial-import');
+    expect(calls[1]?.body).toMatchObject({
+      source_language: 'en',
+      source_formality: 'formal',
+      source: { checkout_branch: 'main', ci_branch: null },
+    });
     expect(result.batches).toBe(2);
     expect(result.acceptedKeys).toBe(3);
     expect(result.importedTranslations).toBe(3);
