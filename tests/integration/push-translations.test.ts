@@ -9,6 +9,7 @@ const TEST_REPO = join(import.meta.dir, '../fixtures/sample-repo');
 
 describe('integration/push-translations', () => {
   const originalFetch = globalThis.fetch;
+  const originalGithubActions = process.env.GITHUB_ACTIONS;
   let tempDir = '';
   let output = '';
   let spies: Array<{ mockRestore: () => void }> = [];
@@ -23,9 +24,12 @@ describe('integration/push-translations', () => {
       spyOn(console, name).mockImplementation(record),
     );
     process.exitCode = 0;
+    // The checkouts here are not the one that CI runs these tests for.
+    delete process.env.GITHUB_ACTIONS;
   });
 
   afterEach(async () => {
+    if (originalGithubActions !== undefined) process.env.GITHUB_ACTIONS = originalGithubActions;
     for (const spy of spies) spy.mockRestore();
     globalThis.fetch = originalFetch;
     process.exitCode = 0;
