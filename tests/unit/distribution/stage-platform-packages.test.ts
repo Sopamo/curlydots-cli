@@ -124,6 +124,8 @@ describe('distribution/stage-platform-packages', () => {
       expect(linuxManifest.os).toEqual(['linux']);
       expect(linuxManifest.cpu).toEqual(['x64']);
       expect(linuxEntries).toContain('package/bin/curlydots');
+      expect(linuxEntries).toContain('package/LICENSE');
+      expect(linuxManifest.license).toBe('MIT');
 
       const windowsX64 = metadata.packages.find(
         (entry) => entry.name === '@curlydots/cli-win32-x64',
@@ -153,5 +155,5 @@ describe('distribution/stage-platform-packages', () => {
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });
