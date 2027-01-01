@@ -10,6 +10,7 @@ describe('translation-keys payload-builder', () => {
         { key: 'common.save', sourceValue: 'Save now', contexts: [] },
       ],
       'en',
+      '/repo',
     );
 
     expect(payloads).toEqual([
@@ -36,12 +37,32 @@ describe('translation-keys payload-builder', () => {
         { key: 'admin.products.name', sourceValue: 'Name', contexts: [] },
       ],
       'en',
+      '/repo',
     );
 
     expect(payloads.map((payload) => payload.translationKey)).toEqual([
       'users.name',
       'products.name',
       'admin.products.name',
+    ]);
+  });
+
+  it('sends file paths relative to the repository', () => {
+    const context = { filePath: '/repo/src/a.ts', lineNumber: 1, snippet: 'x' };
+    const [payload] = buildTranslationKeyPayloads(
+      [
+        {
+          key: 'common.save',
+          sourceValue: 'Save',
+          contexts: [{ ...context, snippetStartLine: 1, snippetEndLine: 1 }],
+        },
+      ],
+      'en',
+      '/repo',
+    );
+
+    expect(payload?.codeContext).toEqual([
+      { ...context, filePath: 'src/a.ts', snippetStartLine: 1, snippetEndLine: 1 },
     ]);
   });
 });

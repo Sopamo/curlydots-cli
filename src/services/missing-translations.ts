@@ -20,6 +20,9 @@ export interface AnalysisResult {
   /** Number of keys in target language */
   targetKeyCount: number;
 
+  /** All keys of the source language */
+  sourceKeys: string[];
+
   /** List of missing translations */
   missing: MissingTranslation[];
 }
@@ -119,6 +122,7 @@ export async function findMissingTranslations(): Promise<AnalysisResult> {
   return {
     sourceKeyCount: sourceKeys.size,
     targetKeyCount: targetKeys.size,
+    sourceKeys: [...sourceKeys.keys()],
     missing,
   };
 }

@@ -5,6 +5,7 @@ import { getParser, type ParserExportError } from '../../parsers';
 import { loadParserFromFile } from '../../parsers/parser-file-loader';
 import { resolveAuthToken } from '../../services/api/translation-keys';
 import { startTranslationSyncRun } from '../../services/api/translation-sync-runs';
+import { createContextReport } from '../../services/code-context/report';
 import { findContextForKeys } from '../../services/context-finder';
 import { HttpClient, HttpClientError } from '../../services/http/client';
 import { buildTranslationSyncPayloads } from '../../services/translation-sync/payload-builder';
@@ -128,7 +129,14 @@ export async function runTranslationsSync(args: string[]): Promise<void> {
       return;
     }
 
-    const withContext = await findContextForKeys(entries, resolvedPath);
+    const withContext = await findContextForKeys(entries, resolvedPath, {
+      knownKeys: sourceKeys.keys(),
+    });
+    const contextReport = createContextReport(withContext);
+    globalLogger.info(contextReport.summary);
+    for (const detail of contextReport.details) {
+      globalLogger.info(`  ${detail}`);
+    }
     const payloads = buildTranslationSyncPayloads(withContext, resolvedPath);
     const idempotencyKey = parsedArgs.idempotencyKey?.trim() || randomUUID();
 

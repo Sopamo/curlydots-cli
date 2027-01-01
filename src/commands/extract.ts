@@ -173,6 +173,7 @@ async function runAnalysis(args: ExtractArgs): Promise<void> {
   const keysWithContext = await findContextForKeys(
     result.missing.map((m) => ({ key: m.key, sourceValue: m.sourceValue })),
     resolvedPath,
+    { knownKeys: result.sourceKeys },
   );
   analysis.completeTask('find_code_context');
 

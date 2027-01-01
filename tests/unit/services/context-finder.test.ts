@@ -267,6 +267,26 @@ describe('context-finder', () => {
   });
 });
 
+it('keeps the contexts of a key below the size of the database column', async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'context-finder-size-'));
+  try {
+    const filler = `// ${'ü/'.repeat(120)}\n`.repeat(15);
+    for (let i = 0; i < 10; i++) {
+      await writeFile(join(tempDir, `f${i}.ts`), `${filler}t('common.save');\n${filler}`);
+    }
+    configStore.getState().setConfig({ repoPath: tempDir, extensions: ['.ts'] });
+
+    const usages = await findKeyUsages('common.save', tempDir);
+
+    expect(usages.length).toBeGreaterThan(1);
+    expect(usages.length).toBeLessThan(10);
+    const stored = JSON.stringify(usages).replaceAll('/', '\\/');
+    expect(Buffer.byteLength(stored)).toBeLessThan(65_535);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 it('never includes project credential files as uploaded context', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'curlydots-private-context-'));
   try {

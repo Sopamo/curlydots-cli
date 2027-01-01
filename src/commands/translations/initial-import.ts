@@ -12,6 +12,7 @@ import {
   resolveAuthToken,
   uploadInitialImport,
 } from '../../services/api/translation-keys';
+import { createContextReport } from '../../services/code-context/report';
 import { findContextForKeys } from '../../services/context-finder';
 import { HttpClient, HttpClientError } from '../../services/http/client';
 import { loadLanguageKeysFromTranslationsDir } from '../../services/translation-directory';
@@ -306,20 +307,24 @@ export async function runTranslationsInitialImport(args: string[]): Promise<void
     globalLogger.info(
       `Scanning repository for code context across ${chalk.bold(sourceEntries.length)} ${plural(sourceEntries.length, 'key')}...`,
     );
-    const withContext = await findContextForKeys(
-      sourceEntries,
-      resolvedPath,
-      ({ current, total }) => {
+    const withContext = await findContextForKeys(sourceEntries, resolvedPath, {
+      knownKeys: sourceKeys.keys(),
+      onProgress: ({ current, total }) => {
         if (process.stdout.isTTY) {
           process.stdout.write(`  ${renderProgressBar(current, total)}\r`);
         }
       },
-    );
+    });
     if (process.stdout.isTTY) {
       process.stdout.write('\n');
     }
+    const contextReport = createContextReport(withContext);
+    globalLogger.info(contextReport.summary);
+    for (const detail of contextReport.details) {
+      globalLogger.info(`  ${chalk.dim(detail)}`);
+    }
 
-    const basePayloads = buildTranslationKeyPayloads(withContext, parsedArgs.source);
+    const basePayloads = buildTranslationKeyPayloads(withContext, parsedArgs.source, resolvedPath);
     const entries: InitialImportEntryPayload[] = basePayloads.map((payload) => {
       const translations: Record<string, string> = {};
       for (const [language, values] of targetTranslations) {

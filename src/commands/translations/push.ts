@@ -11,6 +11,7 @@ import {
   resolveAuthToken,
   uploadTranslationKeys,
 } from '../../services/api/translation-keys';
+import { createContextReport } from '../../services/code-context/report';
 import { findContextForKeys } from '../../services/context-finder';
 import { HttpClient, HttpClientError } from '../../services/http/client';
 import { loadLanguageKeysFromTranslationsDir } from '../../services/translation-directory';
@@ -302,22 +303,22 @@ export async function runTranslationsPush(args: string[]): Promise<void> {
     globalLogger.info(
       `Collecting code context for ${chalk.bold(uploadEntries.length)} ${uploadLabel} ${plural(uploadEntries.length, 'key')}...`,
     );
-    const withContext = await findContextForKeys(
-      uploadEntries,
-      resolvedPath,
-      ({ current, total }) => {
+    const withContext = await findContextForKeys(uploadEntries, resolvedPath, {
+      knownKeys: entries.map((entry) => entry.key),
+      onProgress: ({ current, total }) => {
         const progress = renderProgressBar(current, total);
         process.stdout.write(`  ${progress}\r`);
       },
-    );
+    });
     process.stdout.write('\n');
-    const keysWithContext = withContext.filter((e) => e.contexts && e.contexts.length > 0).length;
-    globalLogger.success(
-      `Collected context for ${chalk.bold(keysWithContext)}/${uploadEntries.length} ${plural(uploadEntries.length, 'key')}`,
-    );
+    const contextReport = createContextReport(withContext);
+    globalLogger.success(contextReport.summary);
+    for (const detail of contextReport.details) {
+      globalLogger.info(`  ${chalk.dim(detail)}`);
+    }
 
     // Step 6: Build payloads
-    const payloads = buildTranslationKeyPayloads(withContext, parsedArgs.source);
+    const payloads = buildTranslationKeyPayloads(withContext, parsedArgs.source, resolvedPath);
 
     // Step 7: Upload keys with progress bar
     const totalBatches = Math.ceil(payloads.length / parsedArgs.batchSize);

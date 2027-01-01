@@ -6,7 +6,12 @@
 
 import { analysisStore, configStore } from '../stores';
 import type { UsageContext } from '../types';
-import { listFilesRespectingGitIgnore } from '../utils/git-aware-files';
+import {
+  type KeySearchResult,
+  type MissingContext,
+  readSource,
+  searchCodeContext,
+} from './code-context/search';
 
 /** Maximum number of context snippets per key */
 const MAX_CONTEXTS_PER_KEY = 10;
@@ -17,23 +22,32 @@ const CONTEXT_LINES = 15;
 /** Maximum snippet length in characters to avoid DB overflow */
 const MAX_SNIPPET_LENGTH = 5000;
 
-/**
- * Heuristic for generated/minified bundles: useful code context almost always
- * comes from source files, while one-line bundles are noisy and expensive to scan.
- */
-const GENERATED_FILE_AVG_LINE_LENGTH_THRESHOLD = 500;
+/** The server stores all snippets of a key in one 64 KB column. */
+const MAX_CONTEXT_BYTES_PER_KEY = 60_000;
 
-/**
- * Check if a file is likely binary
- */
-function isBinaryFile(content: string): boolean {
-  // Check for null bytes which indicate binary content
-  return content.includes('\0');
+const READ_CONCURRENCY = 16;
+
+export interface KeyWithSourceValue {
+  key: string;
+  sourceValue: string;
 }
 
-function isLikelyGeneratedBundle(contentLength: number, lineCount: number): boolean {
-  return lineCount > 0 && contentLength / lineCount > GENERATED_FILE_AVG_LINE_LENGTH_THRESHOLD;
+export interface KeyContextResult extends KeyWithSourceValue {
+  contexts: UsageContext[];
+  /** The key is assembled at runtime, the contexts show the assembling code. */
+  isDynamic?: boolean;
+  /** Set when there are no contexts. */
+  missing?: MissingContext;
 }
+
+export interface FindContextOptions {
+  /** All keys of the project, which makes the search more certain than the searched keys alone. */
+  knownKeys?: Iterable<string>;
+  onProgress?: ContextProgressCallback;
+}
+
+/** Progress of the search, scaled to the number of keys. */
+export type ContextProgressCallback = (info: { current: number; total: number }) => void;
 
 /**
  * Extract context lines around a match
@@ -61,149 +75,112 @@ export function extractContext(lines: string[], matchLine: number, filePath: str
   };
 }
 
-/**
- * Search for a key in file content
- * @param content - File content
- * @param key - Translation key to search for
- * @returns Array of line numbers (0-indexed) where key is found
- */
-function findKeyInContent(content: string, key: string): number[] {
-  const lines = content.split('\n');
-  const matches: number[] = [];
+/** Size of the stored JSON, in which the server also escapes slashes. */
+function getStoredSize(context: UsageContext): number {
+  const json = JSON.stringify(context);
+  return Buffer.byteLength(json) + (json.match(/\//g)?.length ?? 0) + 1;
+}
 
-  // Escape special regex characters in the key
-  const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function limitContextSize(contexts: UsageContext[]): UsageContext[] {
+  let size = 2;
+  return contexts.filter((context) => {
+    const contextSize = getStoredSize(context);
+    if (size + contextSize > MAX_CONTEXT_BYTES_PER_KEY) return false;
+    size += contextSize;
+    return true;
+  });
+}
 
-  // Match patterns: 'key', "key", or key (unquoted in certain contexts)
-  const patterns = [new RegExp(`['"]${escapedKey}['"]`), new RegExp(`\\b${escapedKey}\\b`)];
+async function extractContexts(
+  searchResults: Map<string, KeySearchResult>,
+): Promise<Map<string, UsageContext[]>> {
+  const contexts = new Map<string, UsageContext[]>();
+  const requests = new Map<string, Array<{ target: UsageContext[]; slot: number; line: number }>>();
+  for (const [key, { usages }] of searchResults) {
+    const target: UsageContext[] = [];
+    contexts.set(key, target);
+    usages.slice(0, MAX_CONTEXTS_PER_KEY).forEach(({ filePath, line }, slot) => {
+      const fileRequests = requests.get(filePath);
+      if (fileRequests) fileRequests.push({ target, slot, line });
+      else requests.set(filePath, [{ target, slot, line }]);
+    });
+  }
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line) continue;
-
-    for (const pattern of patterns) {
-      if (pattern.test(line)) {
-        matches.push(i);
-        break; // Only count line once even if multiple matches
+  const files = requests.entries();
+  async function worker(): Promise<void> {
+    for (const [filePath, fileRequests] of files) {
+      const lines = (await readSource(filePath))?.split('\n');
+      if (!lines) continue;
+      for (const { target, slot, line } of fileRequests) {
+        target[slot] = extractContext(lines, line, filePath);
       }
     }
   }
+  await Promise.all(Array.from({ length: READ_CONCURRENCY }, () => worker()));
 
-  return matches;
+  for (const [key, found] of contexts) {
+    // A file that disappeared during the search leaves a gap.
+    contexts.set(key, limitContextSize(found.filter(Boolean)));
+  }
+  return contexts;
 }
 
 /**
  * Find all usages of a translation key in a directory
  * @param key - Translation key to search for
  * @param searchDir - Directory to search in
- * @returns Array of usage contexts (max 10)
+ * @returns Array of usage contexts (max 10), best first
  */
 export async function findKeyUsages(key: string, searchDir: string): Promise<UsageContext[]> {
-  const config = configStore.getState();
-  const contexts: UsageContext[] = [];
-
-  const searchableFiles = await listFilesRespectingGitIgnore(searchDir, (filePath) => {
-    const relativePath = filePath.replaceAll('\\', '/');
-    if (relativePath.split('/').includes('.curlydots')) {
-      return false;
-    }
-
-    if (
-      relativePath.includes('node_modules/') ||
-      relativePath.includes('/node_modules/') ||
-      relativePath.includes('/.git/') ||
-      relativePath.startsWith('.git/') ||
-      relativePath.includes('/dist/') ||
-      relativePath.startsWith('dist/') ||
-      relativePath.includes('/build/') ||
-      relativePath.startsWith('build/')
-    ) {
-      return false;
-    }
-
-    if (config.extensions.length === 0) {
-      return true;
-    }
-
-    return config.extensions.some((extension) => relativePath.endsWith(extension));
-  });
-
-  for (const filePath of searchableFiles) {
-    if (contexts.length >= MAX_CONTEXTS_PER_KEY) break;
-
-    try {
-      const file = Bun.file(filePath);
-      const content = await file.text();
-
-      if (isBinaryFile(content)) continue;
-      const lines = content.split('\n');
-      if (isLikelyGeneratedBundle(content.length, lines.length)) continue;
-      const matchLines = findKeyInContent(content, key);
-
-      for (const matchLine of matchLines) {
-        if (contexts.length >= MAX_CONTEXTS_PER_KEY) break;
-
-        const context = extractContext(lines, matchLine, filePath);
-        contexts.push(context);
-      }
-    } catch {}
-  }
-
-  return contexts;
+  const [result] = await findContextForKeys([{ key, sourceValue: '' }], searchDir);
+  return result?.contexts ?? [];
 }
 
 /**
- * Find context for multiple missing keys
- * @param missingKeys - Array of missing keys with source values
+ * Find context for multiple keys
+ * @param keys - Array of keys with source values
  * @param searchDir - Directory to search in
  * @returns Array with contexts added to each key
  */
-export type ContextProgressCallback = (info: {
-  current: number;
-  total: number;
-  key: string;
-}) => void;
-
-const DEFAULT_CONCURRENCY = 10;
-
 export async function findContextForKeys(
-  missingKeys: Array<{ key: string; sourceValue: string }>,
+  keys: KeyWithSourceValue[],
   searchDir: string,
-  onProgress?: ContextProgressCallback,
-  concurrency = DEFAULT_CONCURRENCY,
-): Promise<Array<{ key: string; sourceValue: string; contexts: UsageContext[] }>> {
+  options: FindContextOptions = {},
+): Promise<KeyContextResult[]> {
+  if (keys.length === 0) return [];
+
   const analysis = analysisStore.getState();
-  const results: Array<{ key: string; sourceValue: string; contexts: UsageContext[] }> = new Array(
-    missingKeys.length,
-  );
-  let completed = 0;
+  const { extensions, translationsDirs } = configStore.getState();
+  const total = keys.length;
+  let reported = -1;
+  const reportProgress = (share: number): void => {
+    const current = Math.floor(share * total);
+    if (current === reported) return;
+    reported = current;
+    analysis.setProgress(current, total);
+    analysis.setTaskProgress('find_code_context', current, total);
+    options.onProgress?.({ current, total });
+  };
 
-  async function processKey(index: number): Promise<void> {
-    const item = missingKeys[index];
-    if (!item) return;
+  const searchResults = await searchCodeContext({
+    keys: keys.map(({ key }) => key),
+    knownKeys: options.knownKeys,
+    searchDir,
+    extensions,
+    translationsDirs,
+    onFile: (current, fileCount) => reportProgress((current / fileCount) * 0.95),
+  });
+  const contexts = await extractContexts(searchResults);
+  reportProgress(1);
 
-    const contexts = await findKeyUsages(item.key, searchDir);
-    results[index] = { key: item.key, sourceValue: item.sourceValue, contexts };
-
-    completed += 1;
-    analysis.setCurrentKey(item.key);
-    analysis.setProgress(completed, missingKeys.length);
-    analysis.setTaskProgress('find_code_context', completed, missingKeys.length);
-    onProgress?.({ current: completed, total: missingKeys.length, key: item.key });
-  }
-
-  // Process keys in parallel with concurrency limit
-  let nextIndex = 0;
-  async function worker(): Promise<void> {
-    while (nextIndex < missingKeys.length) {
-      const index = nextIndex;
-      nextIndex += 1;
-      await processKey(index);
-    }
-  }
-
-  const workers = Array.from({ length: Math.min(concurrency, missingKeys.length) }, () => worker());
-  await Promise.all(workers);
-
-  return results.filter(Boolean);
+  return keys.map(({ key, sourceValue }) => {
+    const result = searchResults.get(key);
+    return {
+      key,
+      sourceValue,
+      contexts: contexts.get(key) ?? [],
+      ...(result?.isDynamic ? { isDynamic: true } : {}),
+      ...(result?.missing ? { missing: result.missing } : {}),
+    };
+  });
 }

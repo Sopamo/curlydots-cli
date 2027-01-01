@@ -405,6 +405,21 @@ Config caveat: `translations push` resolves project, config, and auth files from
 | `--batch-size <n>` | Upload batch size (default: 100) |
 | `--update-changed` | Also upload changed source texts and update their translations |
 
+### Code context
+
+`push`, `sync` and `initial-import` search the repository for the code that uses each text, and report how many keys got context:
+
+```
+Found code context for 1205 of 1320 keys (91%), 74 of them assembled at runtime
+  101 not found in the code, so they may be unused or assembled at runtime: …
+  14 only used in files that --extensions leaves out (.php): …
+```
+
+- **Leave `--extensions` out** unless you need to restrict the search. Translation files, tests, comments and generated files are skipped anyway.
+- The search understands other spellings of a key (`a|b`, `ns:key`), plural forms, key prefixes (`useTranslations('members')`), generated accessors (`context.t.someKey`) and keys assembled at runtime (``t(`errors.${code}`)``).
+- Common words such as `close` only count inside translation calls. The search learns from your project which functions those are.
+- Keys that a framework derives by convention, as in Home Assistant integrations, do not appear in the code and get no context.
+
 ### Changed source texts
 
 A normal push uploads new keys only. If a source text differs from the one stored in CurlyDots, the push leaves it alone and reports how many texts changed.
