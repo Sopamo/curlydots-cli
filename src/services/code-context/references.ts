@@ -1,6 +1,7 @@
 /** Collects every place in a file that may refer to a translation key. */
 
 import { findRange, maskRanges, type Range } from './comments';
+import { isConfigFile, isSourceFile } from './file-kinds';
 import { getKeyStrength, type KeyIndex, type KeyStrength } from './key-index';
 import { createKeyResolver, type KeyResolver } from './resolver';
 import {
@@ -57,10 +58,10 @@ const MAX_LITERAL_LENGTH = 8000;
 const MARKUP =
   /\.(?:html?|xhtml|vue|svelte|astro|[jt]sx|php|ejs|hbs|handlebars|njk|twig|liquid|erb)$/i;
 const SCRIPT = /\.(?:[cm]?[jt]sx?|dart|py|go|rs|java|kt|swift|cs|rb)$/i;
-/** Data without functions and variables, and often large. */
-const DATA = /\.(?:json5?|jsonc|ya?ml)$/i;
 /** Only backticks interpolate, and only `${…}`. */
 const ECMASCRIPT = /\.[cm]?[jt]sx?$/i;
+/** `'$name'` is no value, unlike in Dart and Python. */
+const SINGLE_QUOTES_ARE_PLAIN = /\.(?:go|rs|java|kt|swift|cs|rb|php|phtml)$/i;
 /** `"Hello $name"` */
 const DOLLAR_NAMES = /\.(?:php|phtml|kts?|scala|groovy|gradle|dart|sh|bash|zsh|ps1|psm1|p[lm])$/i;
 const XML = /\.(?:xml|ui|xaml|axaml|html?|xhtml|plist|blp)$/i;
@@ -191,11 +192,14 @@ export function collectReferences(
 ): FileReferences {
   const references: Reference[] = [];
   const dynamic: DynamicReference[] = [];
-  const isData = DATA.test(relativePath);
+  // Has no functions and variables.
+  const isConfig = isConfigFile(relativePath);
+  // Elsewhere, values such as `user:read` are permissions and the like.
+  const isCode = isSourceFile(relativePath);
   // Code that is commented out declares nothing.
-  const code = isData ? content : maskRanges(content, comments);
-  const scopes: Scopes = isData ? new Map() : findScopes(code, relativePath, index);
-  const helpers: HelperScopes = isData
+  const code = isConfig ? content : maskRanges(content, comments);
+  const scopes: Scopes = isConfig ? new Map() : findScopes(code, relativePath, index);
+  const helpers: HelperScopes = isConfig
     ? new Map()
     : collectHelperScopes(code, index, scopes, projectHelpers);
   const usedScopes = new Set<string>();
@@ -224,10 +228,14 @@ export function collectReferences(
   const addAssembled = (parts: string[], open: number, close: number, slot: Slot): void => {
     const [first = '', ...rest] = parts;
     const scope = slot.root ? findScope(scopes, slot.root, open) : undefined;
-    const isScopeUsed = scope && !(scope.isOver && index.matchesPattern(parts));
+    const named = resolver
+      .findNamespaceOption(close)
+      .filter((prefix) => index.matchesPattern([`${prefix}.${first}`, ...rest]));
+    const isScopeUsed =
+      scope && named.length === 0 && !(scope.isOver && index.matchesPattern(parts));
     const helper = isScopeUsed ? scope.helper : undefined;
     const scoped = [
-      ...resolver.findNamespaceOption(close).map((prefix) => ({ prefix, slot })),
+      ...named.map((prefix) => ({ prefix, slot })),
       ...(isScopeUsed ? scope.prefixes : []).map((prefix) => ({
         prefix,
         // `file = join('docs', name)` and then `file.startsWith(`${directory}/`)`
@@ -270,7 +278,7 @@ export function collectReferences(
     const interpolated =
       quote !== '`' &&
       (ECMASCRIPT.test(relativePath) ||
-        (quote === "'" && SCRIPT.test(relativePath) && !/\.(?:dart|py)$/.test(relativePath)) ||
+        (quote === "'" && SINGLE_QUOTES_ARE_PLAIN.test(relativePath)) ||
         index.resolve(unescapeLiteral(raw)).length > 0)
         ? null
         : splitInterpolation(raw, previous, relativePath);
@@ -289,9 +297,16 @@ export function collectReferences(
       if (value !== undefined) {
         interpolated.splice(0, 2, `${value}${interpolated[1] ?? ''}`);
         const slot = describeSlot(content, open, close);
-        const keys = interpolated.length === 1 ? index.resolve(interpolated[0] ?? '') : [];
-        if (keys.length > 0 && !slot.excluded) {
-          add(keys, interpolated[0] ?? '', open, slot);
+        const text = interpolated.length === 1 ? (interpolated[0] ?? '') : '';
+        const scope = slot.root ? findScope(scopes, slot.root, open) : undefined;
+        const prefixes = [
+          ...resolver.findNamespaceOption(close),
+          ...(scope && !scope.isOver && !scope.helper ? scope.prefixes : []),
+        ];
+        const nested = prefixes.map((prefix) => index.resolve(`${prefix}.${text}`));
+        const keys = nested.find((found) => found.length > 0) ?? index.resolve(text);
+        if (text !== '' && keys.length > 0 && !slot.excluded) {
+          add(keys, text, open, slot);
           continue;
         }
       }
@@ -301,7 +316,7 @@ export function collectReferences(
     }
 
     const text = unescapeLiteral(isHelper ? raw.replace(/\s*\n\s*/g, ' ') : raw);
-    let keys = index.resolve(text);
+    let keys = index.resolve(text, !isCode);
     let slot = describeSlot(content, open, close);
     // Do not read the code between two strings as a string, unless an apostrophe misled us.
     const looksLikeCode = /^\s*[)}\];,:+]|[(){}=;+,[]\s*$/.test(text) || /\{\{[^{}]*$/.test(raw);
@@ -349,17 +364,17 @@ export function collectReferences(
     }
     let isLoose = false;
     let isAlias = false;
-    if (keys.length === 0) {
+    if (keys.length === 0 && !isConfig) {
       keys = resolver.resolveAlias(text);
       if (keys.length === 0) {
-        keys = index.resolvePluginKey(text);
+        keys = isCode ? index.resolvePluginKey(text) : [];
         isLoose = keys.length > 0;
       }
       isAlias = keys.length > 0;
     }
     // Short texts without their namespace match by chance and prove nothing about the position.
     if (slot.kind !== 'other' && !(isAlias && getKeyStrength(text) === 'weak')) {
-      observe(slot, text, keys.length > 0);
+      observe(slot, text, keys.length > 0 && !isLoose);
     }
     if (keys.length > 0) add(keys, text, open, slot, { scoped, isAlias, isLoose });
     else if (
@@ -381,7 +396,7 @@ export function collectReferences(
     }
   }
 
-  if (!isData) {
+  if (!isConfig) {
     const memberScopes = collectMemberScopes(code, index);
     collectMembers(
       content,
@@ -395,7 +410,7 @@ export function collectReferences(
       usedScopes,
     );
   }
-  if (!SCRIPT.test(relativePath) || MARKUP.test(relativePath)) {
+  if (!isConfig && (!SCRIPT.test(relativePath) || MARKUP.test(relativePath))) {
     collectPlaceholders(content, relativePath, index, observe, add);
   }
   if (MARKUP.test(relativePath) || XML.test(relativePath)) {
@@ -484,9 +499,12 @@ function collectMembers(
       if (name === '$') {
         const root = findSelectorRoot(content, offset);
         if (root) slot.name = SELECTOR;
+        const scope = root ? findScope(scopes, root, offset) : undefined;
+        const isScopeUsed =
+          scope && !(scope.isOver && index.resolveMember(path.join('.')).length > 0);
         const prefixes = [
           ...resolver.findNamespaceOption(end),
-          ...(root ? (findScope(scopes, root, offset)?.prefixes ?? []) : []),
+          ...(isScopeUsed ? scope.prefixes : []),
         ];
         for (const prefix of prefixes) {
           keys = index.resolveMember(`${prefix}.${path.join('.')}`);

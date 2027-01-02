@@ -22,18 +22,29 @@ const SCOPE_DECLARATION =
   /(\{[^{}]{1,200}\}|\[[^[\]]{1,80}\]|(?<![\w$])[\w$]+)\s*=\s*(?:await\s+)?([\w$.]+)\s*(?:<[^<>()]*>)?\(([^()]{0,300})\)/g;
 const BLOCK_LANGUAGE = /\.[cm]?[jt]sx?$/i;
 
+type FindBlockEnd = (offset: number) => number | undefined;
+
 /**
  * End of the block that a declaration belongs to: the next closing bracket with less indentation.
  * Unlike counting brackets, this is not misled by brackets in texts and regular expressions.
  */
-function findBlockEnd(content: string, offset: number, relativePath: string): number | undefined {
-  if (!BLOCK_LANGUAGE.test(relativePath)) return undefined;
-  const lineStart = content.lastIndexOf('\n', offset - 1) + 1;
-  const indentation = /^[ \t]*/.exec(content.slice(lineStart, offset))?.[0].length ?? 0;
-  if (indentation === 0) return undefined;
-  const closing = new RegExp(`\\n[ \\t]{0,${indentation - 1}}[)}\\]]`, 'g');
-  closing.lastIndex = offset;
-  return closing.exec(content)?.index;
+function createBlockEndFinder(content: string, relativePath: string): FindBlockEnd {
+  if (!BLOCK_LANGUAGE.test(relativePath)) return () => undefined;
+  /** Last result per indentation, which often also holds for the next declaration. */
+  const ends = new Map<number, number>();
+  return (offset) => {
+    const lineStart = content.lastIndexOf('\n', offset - 1) + 1;
+    const indentation = /^[ \t]*/.exec(content.slice(lineStart, offset))?.[0].length ?? 0;
+    if (indentation === 0) return undefined;
+    let end = ends.get(indentation) ?? -1;
+    if (end < offset) {
+      const closing = new RegExp(`\\n[ \\t]{0,${indentation - 1}}[)}\\]]`, 'g');
+      closing.lastIndex = offset;
+      end = closing.exec(content)?.index ?? Number.POSITIVE_INFINITY;
+      ends.set(indentation, end);
+    }
+    return end;
+  };
 }
 
 function addScope(scopes: Scopes, name: string, scope: Scope): void {
@@ -55,6 +66,7 @@ function findScopeNamespaces(literal: string, index: KeyIndex): string[] {
  */
 export function findScopes(content: string, relativePath: string, index: KeyIndex): Scopes {
   const scopes: Scopes = new Map();
+  const findBlockEnd = createBlockEndFinder(content, relativePath);
   for (const match of content.matchAll(SCOPE_DECLARATION)) {
     const [, target = '', factory = '', args = ''] = match;
     const factoryName = factory.split('.').at(-1) ?? '';
@@ -74,7 +86,7 @@ export function findScopes(content: string, relativePath: string, index: KeyInde
           .split(',')
           .map((part) => part.split(':').at(-1)?.split('=')[0]?.trim() ?? '')
       : [target];
-    const end = findBlockEnd(content, match.index, relativePath);
+    const end = findBlockEnd(match.index);
     for (const name of names) {
       if (!/^[\w$]+$/.test(name)) continue;
       // Also keep declarations without prefix: they end the previous scope.
@@ -172,7 +184,7 @@ export function collectMemberScopes(content: string, index: KeyIndex): Scopes {
     const [, name = '', chain = ''] = match;
     const names = chain.split(/[!?]?\./);
     let scope: Scope = { offset: match.index, prefixes: [] };
-    for (let start = 1; start < names.length; start++) {
+    for (let start = 1; start < Math.min(names.length, 8); start++) {
       const path = names.slice(start).join('.');
       if (!index.isNamespace(path)) continue;
       const receiver = (names[start - 1] ?? '').replace(/\(.*\)$/, '()');

@@ -416,7 +416,7 @@ Found code context for 1205 of 1320 keys (91%), 74 of them assembled at runtime
 ```
 
 - **Leave `--extensions` out** unless you need to restrict the search. Translation files, tests, comments and generated files are skipped anyway.
-- Ignored files, symbolic links and files that usually hold secrets, such as `.env` or `*.pem`, are never read.
+- Ignored files, symbolic links, dotfiles and files that usually hold secrets, such as `.env`, `auth.json` or `*.pem`, are never read.
 - The search understands other spellings of a key (`a|b`, `ns:key`), plural forms, key prefixes (`useTranslations('members')`), generated accessors (`context.t.someKey`) and keys assembled at runtime (``t(`errors.${code}`)``).
 - It learns how your project writes its keys: starts of keys that the code leaves out (`t('open')` for `translation.menu.open`), helpers that add them (``const say = (key) => t(`alerts.${key}`)``), and source texts used instead of keys.
 - Common words such as `close` only count inside translation calls. The search learns from your project which functions those are.

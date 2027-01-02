@@ -225,6 +225,21 @@ describe('scopes end', () => {
     expect(usages('alerts.failed')).toEqual(['say.ts:1']);
   });
 
+  it('the named namespace wins over the one of the function', async () => {
+    const keys = ['shop.errors.failed', 'bank.errors.failed', 'errors.failed'];
+    const scope = "const t = useTranslations('shop');\n";
+    const option = await search(
+      { 'a.ts': `${scope}t(\`errors.${'${code}'}\`, { ns: 'bank' });` },
+      keys,
+    );
+    expect(keys.filter((key) => option.usages(key).length > 0)).toEqual(['bank.errors.failed']);
+    const constant = await search(
+      { 'a.ts': `${scope}const SECTION = 'errors';\nt(\`${'${SECTION}'}.failed\`);` },
+      keys,
+    );
+    expect(keys.filter((key) => constant.usages(key).length > 0)).toEqual(['shop.errors.failed']);
+  });
+
   it('the namespace wins for keys assembled at runtime', async () => {
     for (const call of ['t(`errors.${code}`)', "t('errors.' + code)"]) {
       const { get } = await search({ 'a.ts': `const t = useTranslations('shop');\n${call};` }, [
@@ -434,11 +449,17 @@ describe('unusual input', () => {
   });
 
   it('accepts a word in front of the key only in translation calls', async () => {
-    const { get, usages } = await search(
-      { 'a.ts': "config.get('database.user.name');\nt('plugin.order.created');" },
-      ['user.name', 'order.created'],
+    const names = ['name', 'password', 'host', 'port', 'email', 'role'].map(
+      (name) => `user.${name}`,
     );
-    expect(get('user.name').usages).toHaveLength(0);
+    const { get, usages } = await search(
+      {
+        'a.ts': "config.get('database.user.name');\nt('plugin.order.created');",
+        'b.ts': names.map((name) => `config.get('database.${name}');`).join('\n'),
+      },
+      [...names, 'order.created'],
+    );
+    for (const name of names) expect(get(name).usages).toHaveLength(0);
     expect(usages('order.created')).toEqual(['a.ts:2']);
   });
 
@@ -527,6 +548,12 @@ describe('files', () => {
       'config/prod.env': line,
       'config/secrets.yml': line,
       'deploy/server.pem': line,
+      '.dev.vars': line,
+      '.env-production': line,
+      '.envrc.local': line,
+      'auth.json': line,
+      'config/secrets.jsonc': line,
+      'config/database.yml': line,
       'a.ts': "import './link';",
     };
     for (const extensions of [[], ['.ts', '.env', '.yml', '.pem']]) {
@@ -535,6 +562,20 @@ describe('files', () => {
       });
       expect(get('menu.open').usages).toHaveLength(0);
     }
+  });
+
+  it('does not take permissions in settings for keys', async () => {
+    const { get, usages } = await search(
+      {
+        'config/app.yml': 'token: abc\nscope: "user:read"',
+        'deploy.conf': 'scope = "user|read"',
+        'a.ts': "t('user:read')",
+        'theme.json': '{"title": "theme.dark.title"}',
+      },
+      ['user.read', 'theme.dark.title'],
+    );
+    expect(usages('user.read')).toEqual(['a.ts:1']);
+    expect(get('theme.dark.title').usages).toHaveLength(1);
   });
 
   it('reads code whose name sounds like a secret', async () => {
@@ -575,6 +616,21 @@ describe('files', () => {
       translationsDirs: [join(directory, 'texts')],
     });
     expect(results.get('menu.open')?.usages).toHaveLength(0);
+  });
+
+  it('finds translation files in the root, and code next to languages', async () => {
+    const { usages } = await search(
+      { 'en.ts': "t('menu.open')", 'src/a.ts': "t('menu.open')" },
+      ['menu.open'],
+      { translationsDirs: ['.'] },
+    );
+    expect(usages('menu.open')).toEqual(['src/a.ts:1']);
+    const nested = await search(
+      { 'web/en.ts': "t('menu.open')", 'web/src/a.ts': "t('menu.open')" },
+      ['menu.open'],
+      { translationsDirs: ['web'] },
+    );
+    expect(nested.usages('menu.open')).toEqual(['web/src/a.ts:1']);
   });
 
   it('ignores generated code also with --extensions', async () => {

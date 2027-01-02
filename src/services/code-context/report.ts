@@ -42,7 +42,9 @@ export function createContextReport(entries: ReportEntry[]): ContextReport {
   const groups = new Map<MissingContextReason, ReportEntry[]>();
   for (const entry of missing) {
     const reason = entry.missing?.reason ?? 'not-found';
-    groups.set(reason, [...(groups.get(reason) ?? []), entry]);
+    const group = groups.get(reason);
+    if (group) group.push(entry);
+    else groups.set(reason, [entry]);
   }
 
   const details = [...groups]

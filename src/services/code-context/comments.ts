@@ -11,7 +11,8 @@ export function findCommentRanges(content: string, extension: string): Range[] {
   if (content.includes('--}}')) sources.push('\\{\\{--[\\s\\S]*?--\\}\\}');
   if (!NO_SLASH_COMMENTS.has(extension)) {
     // Requires a boundary in front, so that globs and URLs in strings are not comments.
-    sources.push('(?<![^\\s{}();,])/\\*[\\s\\S]*?\\*/', '(?<![^\\s{}();,])//[^\\n]*');
+    if (content.includes('*/')) sources.push('(?<![^\\s{}();,])/\\*[\\s\\S]*?\\*/');
+    sources.push('(?<![^\\s{}();,])//[^\\n]*');
   }
   if (HASH_COMMENTS.has(extension)) sources.push('(?<=^[ \\t]*|\\s)#(?![{\\[])[^\\n]*');
   const ranges: Range[] = [];
