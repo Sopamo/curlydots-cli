@@ -86,12 +86,14 @@ interface Hit {
   strength: 'strong' | 'medium' | 'weak';
   scoped: boolean;
   isAlias: boolean;
+  /** Only means the key in a translation call. */
+  isLoose: boolean;
   /** The text is long enough, or has spaces like a source text, to be no coincidence. */
   isClear: boolean;
   inComment: boolean;
 }
 
-interface DynamicHit extends Omit<Hit, 'strength' | 'scoped' | 'isAlias' | 'isClear'> {
+interface DynamicHit extends Omit<Hit, 'strength' | 'scoped' | 'isAlias' | 'isLoose' | 'isClear'> {
   /** Only names the namespace of the keys. */
   isHint: boolean;
   /** Keys whose missing part has dots in it, with that part. They need further proof. */
@@ -202,6 +204,7 @@ function rateHit(hit: Hit, statistics: SlotStatistics): number {
   const trust = statistics.getTrust(hit.slot);
   // Names such as `permission.update` end keys as well as they name events.
   if (trust === 'trusted') return !hit.isAlias ? 100 : isKnownSlot(hit.slot) ? 90 : 30;
+  if (hit.isLoose) return 0;
   if (hit.strength === 'weak') return 0;
   // A whole sentence between tags is the text itself.
   if (hit.slot.kind === 'text') return hit.strength === 'strong' ? 40 : 0;
@@ -356,10 +359,10 @@ async function scanFiles(
       }
       const wantedKeys = keys.filter((key) => wanted.has(key));
       if (wantedKeys.length === 0) continue;
+      const isLoose = reference.isLoose === true;
       const isClear =
-        !reference.isLoose &&
-        (strength === 'strong' || (strength === 'medium' && reference.isText === true));
-      const hit: Hit = { ...describe(offset), slot, strength, scoped, isAlias, isClear };
+        !isLoose && (strength === 'strong' || (strength === 'medium' && reference.isText === true));
+      const hit: Hit = { ...describe(offset), slot, strength, scoped, isAlias, isLoose, isClear };
       for (const key of wantedKeys) {
         const list = hits.get(key);
         if (list) list.push(hit);

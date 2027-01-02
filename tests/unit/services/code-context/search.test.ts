@@ -239,6 +239,11 @@ describe('scopes end', () => {
       keys,
     );
     expect(keys.filter((key) => option.usages(key).length > 0)).toEqual(['bank.errors.failed']);
+    const selector = await search(
+      { 'a.ts': `${scope}t($ => $.errors.failed, { ns: 'bank' });` },
+      keys,
+    );
+    expect(keys.filter((key) => selector.usages(key).length > 0)).toEqual(['bank.errors.failed']);
     const constant = await search(
       { 'a.ts': `${scope}const SECTION = 'errors';\nt(\`${'${SECTION}'}.failed\`);` },
       keys,
@@ -573,6 +578,42 @@ describe('files', () => {
     }
   });
 
+  it('does not take permissions in settings that are code for keys', async () => {
+    const files = Object.fromEntries(
+      [
+        'settings.py',
+        'config/production.js',
+        'config/services.php',
+        'config/secrets.ts',
+        'src/a.ts',
+      ].map((path) => [
+        path,
+        "SECRET = 'abc'\nSCOPE = 'user:read'\nNAMES = ['user|read', 'x.user.read']",
+      ]),
+    );
+    const { get } = await search(files, ['user.read']);
+    expect(get('user.read').usages).toHaveLength(0);
+    const markup = await search({ 'settings.xml': '<scope>user:read</scope>' }, ['user.read']);
+    expect(markup.get('user.read').usages).toHaveLength(0);
+    const metric = await search(
+      { 'appsettings.json': '{"Metric": "users.count"}', 'settings.py': "METRIC = 'users.count'" },
+      ['users.count_one', 'users.count_other'],
+    );
+    expect(metric.get('users.count_other').usages).toHaveLength(0);
+  });
+
+  it('finds keys of a menu in the settings', async () => {
+    const { usages } = await search(
+      {
+        'config/menu.ts':
+          "export default [{ labelKey: 'common:menu.open' }, { text: 'menu.close' }];",
+      },
+      ['menu.open', 'menu.close'],
+    );
+    expect(usages('menu.open')).toEqual(['config/menu.ts:1']);
+    expect(usages('menu.close')).toEqual(['config/menu.ts:1']);
+  });
+
   it('does not take permissions in settings for keys', async () => {
     const { get, usages } = await search(
       {
@@ -629,11 +670,11 @@ describe('files', () => {
 
   it('finds translation files in the root, and code next to languages', async () => {
     const { usages } = await search(
-      { 'en.ts': "t('menu.open')", 'src/a.ts': "t('menu.open')" },
+      { 'en.ts': "t('menu.open')", 'src/a.ts': "t('menu.open')", 'ui.ts': "t('menu.open')" },
       ['menu.open'],
       { translationsDirs: ['.'] },
     );
-    expect(usages('menu.open')).toEqual(['src/a.ts:1']);
+    expect(usages('menu.open')).toEqual(['src/a.ts:1', 'ui.ts:1']);
     const nested = await search(
       { 'web/en.ts': "t('menu.open')", 'web/src/a.ts': "t('menu.open')" },
       ['menu.open'],

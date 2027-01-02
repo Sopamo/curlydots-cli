@@ -212,23 +212,33 @@ export class KeyIndex {
 
   /**
    * Resolves a string literal to the catalog keys it refers to.
-   * @param isExact - Only the notation of the catalog, not `ns:key` or `a|b`
+   * @param isExact - Only the notation of the catalog, not `ns:key`, `a|b` or plural forms
    */
   resolve(text: string, isExact = false): string[] {
+    if (isExact) return this.keys.has(text) ? [text] : this.resolveMarked(text);
     const direct = this.lookup(text);
     if (direct.length > 0) return direct;
     if (text === '') return direct;
 
     // Key separators other than the dot: `a|b|c`, `ns:a.b`, `ns::a.b`.
-    if (!isExact && /[|:]/.test(text) && !/^[a-z]+:\/\//i.test(text)) {
+    if (/[|:]/.test(text) && !/^[a-z]+:\/\//i.test(text)) {
       const dotted = this.lookup(text.replace(/::|[|:]/g, '.'));
       if (dotted.length > 0) return dotted;
       // Catalogs imported from one file do not contain the namespace of that file.
       const withoutNamespace = /^[\w$-]+(?:::|[|:])(.+)$/s.exec(text)?.[1];
       if (withoutNamespace) return this.lookup(withoutNamespace);
     }
+    return this.resolveMarked(text);
+  }
+
+  private resolveMarked(text: string): string[] {
     const marked = MARKED_KEY.exec(text)?.[1];
-    return marked ? this.lookup(marked) : direct;
+    return marked ? this.lookup(marked) : [];
+  }
+
+  /** The text is the key itself, its plural base or a marked key. */
+  isPlainSpelling(text: string): boolean {
+    return this.lookup(text).length > 0 || this.resolveMarked(text).length > 0;
   }
 
   /** Resolves `a.someKey` from generated accessors, ignoring case and word separators. */

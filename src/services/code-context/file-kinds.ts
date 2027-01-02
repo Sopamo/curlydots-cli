@@ -21,13 +21,17 @@ const CONFIG_EXTENSION = 'json5?|jsonc|ya?ml|toml|ini|conf|cfg|cnf|config|proper
 /** Settings name services and permissions, which look like keys, often next to passwords. */
 const CONFIG_FILE = new RegExp(`\\.(?:${CONFIG_EXTENSION})$`, 'i');
 
+/** Settings that are written as code. */
+const SETTINGS_CODE =
+  /(?:^|\/)(?:[\w.-]*(?:settings?|config|configuration|secrets?|credentials?)|env|environment|local|production|staging|development)\.(?:py|php|rb|[cm]?[jt]s|go|java|kt|cs|ex|exs)$|(?:^|\/)(?:config|settings|environments)\/(?:[^/]+\.[cm]?[jt]s|.+\.(?:py|php|rb|exs?))$/i;
+
 /** Files that usually hold passwords or keys. Nothing of them may be uploaded. */
 const SENSITIVE_FILES = [
   // `.env`, `.env-production`, `.dev.vars`, `.npmrc`: settings of tools, never code.
   /(?:^|\/)\.[^/]+$/,
   /(?:^|\/)\.(?:ssh|aws|azure|gnupg|docker|kube|config)\//i,
   /\.(?:env|vars|secrets?|pem|key|p12|pfx|p8|jks|keystore|kdbx|tfvars|tfvars\.json|tfstate|tfstate\.backup|ovpn|rdp)$/i,
-  /(?:^|\/)(?:env(?:\.(?:local|dev|development|prod|production|staging|test))?|_netrc|credentials|id_(?:rsa|dsa|ecdsa|ed25519)|wp-config\.php|local_?settings\.(?:py|php)|settings_local\.py)$/i,
+  /(?:^|\/)(?:env(?:\.(?:local|dev|development|prod|production|staging|test))?|_netrc|credentials|id_(?:rsa|dsa|ecdsa|ed25519)|settings\.xml|wp-config\.php|local_?settings\.(?:py|php)|settings_local\.py)$/i,
   new RegExp(
     `(?:^|[/._-])(?:secrets?|credentials?|service[._-]?account|auth|tokens?|passwords?|passwd|database)(?:[._-][^/]*)?\\.(?:${CONFIG_EXTENSION}|xml|txt)$`,
     'i',
@@ -43,7 +47,7 @@ const NOISE_FILE =
 
 /** `en.ts` and `pt-BR/menu.ts`, but not `src/menu.ts`. */
 const LANGUAGE_PATH =
-  /^(?!(?:api|app|bin|cmd|css|doc|img|lib|pkg|src|web)[/.])[a-z]{2,3}(?:[-_][a-z\d]{2,8}){0,2}(?:\/|\.[^/.]+$)/i;
+  /^(?!(?:ai|api|app|bin|cli|cmd|css|db|dev|doc|env|img|io|js|lib|log|pkg|run|src|ts|ui|web)[/.])[a-z]{2,3}(?:[-_][a-z\d]{2,8}){0,2}(?:\/|\.[^/.]+$)/i;
 
 /** Source files worth a look when `--extensions` leaves them out. */
 const SOURCE_FILE =
@@ -68,6 +72,10 @@ export function isSensitiveFile(relativePath: string): boolean {
 
 export function isConfigFile(relativePath: string): boolean {
   return CONFIG_FILE.test(relativePath);
+}
+
+export function isSettingsCode(relativePath: string): boolean {
+  return SETTINGS_CODE.test(relativePath);
 }
 
 export function isSourceFile(relativePath: string): boolean {

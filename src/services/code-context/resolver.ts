@@ -60,7 +60,8 @@ export function createKeyResolver(
     resolveAlias,
     resolveMemberAlias: (path) => narrow(index.resolveMemberAlias(path), path),
     resolveText(text) {
-      const exact = index.resolve(text);
+      // `<scope>user:read</scope>` is no key.
+      const exact = index.isPlainSpelling(text) ? index.resolve(text) : [];
       if (exact.length > 0) return { keys: exact, isAlias: false };
       const shaped = /[{<]/.test(text) ? index.resolveShape(text) : [];
       if (shaped.length > 0) return { keys: shaped, isAlias: false };

@@ -1,7 +1,7 @@
 /** Collects every place in a file that may refer to a translation key. */
 
 import { findRange, maskRanges, type Range } from './comments';
-import { isConfigFile, isSourceFile } from './file-kinds';
+import { isConfigFile, isSettingsCode, isSourceFile } from './file-kinds';
 import { getKeyStrength, type KeyIndex, type KeyStrength } from './key-index';
 import { createKeyResolver, type KeyResolver } from './resolver';
 import {
@@ -23,7 +23,7 @@ export interface Reference {
   scoped: boolean;
   /** The code spells the key differently, as learned from the rest of the project. */
   isAlias?: boolean;
-  /** Something else is in front of the key, which only means the key in a translation call. */
+  /** `user:read` and `database.user.name` only mean the keys `user.read` and `user.name` in translation calls. */
   isLoose?: boolean;
   /** The text has spaces, like source texts and unlike names. */
   isText?: boolean;
@@ -196,6 +196,7 @@ export function collectReferences(
   const isConfig = isConfigFile(relativePath);
   // Elsewhere, values such as `user:read` are permissions and the like.
   const isCode = isSourceFile(relativePath);
+  const isSettings = isSettingsCode(relativePath);
   // Code that is commented out declares nothing.
   const code = isConfig ? content : maskRanges(content, comments);
   const scopes: Scopes = isConfig ? new Map() : findScopes(code, relativePath, index);
@@ -284,6 +285,7 @@ export function collectReferences(
         ? null
         : splitInterpolation(raw, previous, relativePath);
     if (interpolated) {
+      if (isConfig) continue;
       // A text with values: t`Hello ${name}`
       const shaped = index.resolveShape(
         unescapeLiteral(raw).replace(/\$\{(?:[^{}]|\{[^{}]*\})*\}/g, '{}'),
@@ -366,20 +368,23 @@ export function collectReferences(
     if (keys.length === 0 && scope?.helper && scope.prefixes.length > 0) {
       observe({ kind: 'scope', name: scope.helper }, text, false);
     }
-    let isLoose = false;
+    let isPluginKey = false;
     let isAlias = false;
     if (keys.length === 0 && !isConfig) {
       keys = resolver.resolveAlias(text);
       if (keys.length === 0) {
         keys = isCode ? index.resolvePluginKey(text) : [];
-        isLoose = keys.length > 0;
+        isPluginKey = keys.length > 0;
       }
       isAlias = keys.length > 0;
     }
     // Short texts without their namespace match by chance and prove nothing about the position.
     if (slot.kind !== 'other' && !(isAlias && getKeyStrength(text) === 'weak')) {
-      observe(slot, text, keys.length > 0 && !isLoose);
+      observe(slot, text, keys.length > 0 && !isPluginKey);
     }
+    const isLoose =
+      isPluginKey ||
+      (isSettings ? !keys.includes(text) : !isAlias && !scoped && !index.isPlainSpelling(text));
     if (keys.length > 0) add(keys, text, open, slot, { scoped, isAlias, isLoose });
     else if (
       /^[\w$-]+(?:\.[\w$-]+)+$/.test(text) &&
@@ -417,10 +422,11 @@ export function collectReferences(
   if (!isConfig && (!SCRIPT.test(relativePath) || MARKUP.test(relativePath))) {
     collectPlaceholders(content, relativePath, index, observe, add);
   }
-  if (MARKUP.test(relativePath) || XML.test(relativePath)) {
+  if (!isSettings && (MARKUP.test(relativePath) || XML.test(relativePath))) {
     collectMarkupText(content, resolver, observe, add);
   }
   if (isShellScript(content, relativePath)) collectShellWords(content, resolver, observe, add);
+  if (isSettings) for (const reference of dynamic) reference.needsTrust = true;
   return { references, dynamic, usedScopes, helpers };
 }
 
@@ -507,7 +513,7 @@ function collectMembers(
         const isScopeUsed =
           scope && !(scope.isOver && index.resolveMember(path.join('.')).length > 0);
         const prefixes = [
-          ...resolver.findNamespaceOption(end),
+          ...resolver.findNamespaceOption(end - 1),
           ...(isScopeUsed ? scope.prefixes : []),
         ];
         for (const prefix of prefixes) {
