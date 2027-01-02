@@ -10,7 +10,10 @@
 export type KeyStrength = 'strong' | 'medium' | 'weak';
 
 const PLURAL_SUFFIX =
-  /(?:_ordinal)?[_.](?:zero|one|two|few|many|other)$|[_.]plural$|\.(?:0|[1-9]\d?)$/;
+  /(?:_ordinal)?[_.](?:zero|one|two|few|many|other)$|[_.]plural$|\._$|\.(?:0|[1-9]\d?)$/;
+
+/** `%some.key` in Eclipse, `@string/some_key` in Android and `%LANG:SomeKey%` in templates. */
+const MARKED_KEY = /^(?:%|@string\/)(?:[A-Z]+:)?([\w$.-]+?)%?$/;
 
 /** Splits a key into words, also at camelCase borders. */
 function countWords(key: string): number {
@@ -31,6 +34,42 @@ function normalizeMember(path: string): string {
   return path.replace(/[_-]/g, '').toLowerCase();
 }
 
+/** Letters and digits only: `document.errorBlock`, `document_errorBlock`, `documentErrorBlock`. */
+function flatten(text: string): string {
+  return text.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+}
+
+/** `Hi {name}, <b>go</b>` and `Hi {0}, <0>go</0>` have the same shape. */
+export function getTextShape(text: string): string {
+  return text
+    .replace(/\{\s*(['"`])\s*\1\s*\}/g, ' ')
+    .replace(/<\/?[\w.]+(?:\s[^<>]*)?\/?>/g, '<>')
+    .replace(/\{(?:[^{}]|\{[^{}]*\})*\}/g, '{}')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Texts of an ICU message: `{n, plural, one {# file} other {# files}}`. */
+function getMessageVariants(key: string): string[] {
+  if (!/^\{\s*\w+\s*,\s*(?:plural|select|selectordinal)\s*,/.test(key)) return [];
+  return [...key.matchAll(/(?:=\d+|\w+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g)]
+    .map((match) => match[1] ?? '')
+    .filter((text) => getKeyStrength(text) !== 'weak');
+}
+
+/** Parameters in the key itself (slang): `greet(rich).title` is `greet.title` in the code. */
+function withoutModifiers(key: string): string {
+  return /^[\w$]+(?:\([\w\s,=]*\))?(?:\.|$)/.test(key) ? key.replace(/\([\w\s,=]*\)/g, '') : key;
+}
+
+/** How the code of a project writes keys differently from its catalogs, learned from the code. */
+export interface Spellings {
+  /** Starts of keys that the code leaves out: `translation` for `translation.menu.open`. */
+  omittedPrefixes: string[];
+  /** Source texts, when the code contains the texts instead of the keys. */
+  texts?: Map<string, string>;
+}
+
 function addTo(map: Map<string, string[]>, form: string, key: string): void {
   const existing = map.get(form);
   if (existing) {
@@ -47,8 +86,16 @@ export class KeyIndex {
   private readonly members = new Map<string, string[]>();
   private readonly namespaces = new Set<string>();
   private readonly sorted: string[];
+  private readonly flat = new Map<string, string[]>();
+  private readonly shapes = new Map<string, string[]>();
+  private readonly namespacesByName = new Map<string, string[]>();
+  /** Other spellings -> keys. */
+  private readonly aliases = new Map<string, string[]>();
+  private readonly memberAliases = new Map<string, string[]>();
+  private readonly omittedPrefixes: string[];
+  private keyParts?: Set<string>;
 
-  constructor(keys: Iterable<string>) {
+  constructor(keys: Iterable<string>, spellings: Spellings = { omittedPrefixes: [] }) {
     this.keys = new Set(keys);
     this.sorted = [...this.keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
@@ -58,11 +105,96 @@ export class KeyIndex {
         addTo(this.groups, base, key);
         addTo(this.members, normalizeMember(base), key);
       }
-      if (/^[\w$.-]+$/.test(key)) addTo(this.members, normalizeMember(key), key);
+      if (/^[\w$.-]+$/.test(key)) {
+        addTo(this.members, normalizeMember(key), key);
+        if (key.includes('.')) addTo(this.flat, flatten(base), key);
+      }
+      const plain = withoutModifiers(key);
+      if (plain !== key) {
+        addTo(this.groups, plain, key);
+        addTo(this.groups, plain.replace(PLURAL_SUFFIX, ''), key);
+        for (let dot = plain.indexOf('.'); dot > 0; dot = plain.indexOf('.', dot + 1)) {
+          this.namespaces.add(plain.slice(0, dot));
+        }
+      }
+      if (/[{<]/.test(key)) addTo(this.shapes, getTextShape(key), key);
+      for (const text of getMessageVariants(key)) addTo(this.aliases, text, key);
       for (let dot = key.indexOf('.'); dot > 0; dot = key.indexOf('.', dot + 1)) {
         this.namespaces.add(key.slice(0, dot));
       }
     }
+    for (const namespace of this.namespaces) {
+      addTo(this.namespacesByName, flatten(namespace), namespace);
+    }
+
+    this.omittedPrefixes = spellings.omittedPrefixes;
+    for (const prefix of spellings.omittedPrefixes) {
+      for (const key of this.withPrefix(`${prefix}.`)) {
+        const rest = key.slice(prefix.length + 1);
+        for (const form of new Set([rest, rest.replace(PLURAL_SUFFIX, '')])) {
+          if (form === '' || this.keys.has(form)) continue;
+          addTo(this.aliases, form, key);
+          if (/^[\w$.-]+$/.test(form)) addTo(this.memberAliases, normalizeMember(form), key);
+          if (/[{<]/.test(form)) addTo(this.shapes, getTextShape(form), key);
+        }
+      }
+    }
+    for (const [key, text] of spellings.texts ?? []) {
+      addTo(this.aliases, text, key);
+      if (/[{<]/.test(text)) addTo(this.shapes, getTextShape(text), key);
+    }
+  }
+
+  /** Names of namespaces differ in case and separators: `fileScan` for `file-scan`. */
+  findNamespaces(text: string): string[] {
+    if (this.namespaces.has(text)) return [text];
+    return this.namespacesByName.get(flatten(text)) ?? [];
+  }
+
+  /** The text can be the part of a key that the code adds at runtime. */
+  isKeyPart(text: string): boolean {
+    if (!this.keyParts) {
+      this.keyParts = new Set();
+      for (const key of this.sorted) {
+        for (const segment of key.split('.')) this.keyParts.add(segment);
+        for (let dot = key.indexOf('.'); dot > 0; dot = key.indexOf('.', dot + 1)) {
+          this.keyParts.add(key.slice(dot + 1));
+        }
+      }
+    }
+    return this.keyParts.has(text);
+  }
+
+  /** All entries are numbered: `steps.0`, `steps.1`. */
+  isList(namespace: string): boolean {
+    const keys = this.withPrefix(`${namespace}.`);
+    return (
+      keys.length > 0 && keys.every((key) => /^\d+(?:\.|$)/.test(key.slice(namespace.length + 1)))
+    );
+  }
+
+  /**
+   * Resolves a text that is no key itself: without the start of the key, or the source text.
+   * Several keys can share such a spelling.
+   */
+  resolveAlias(text: string): string[] {
+    const alias = this.aliases.get(text);
+    if (alias) return alias;
+    const marked = MARKED_KEY.exec(text)?.[1];
+    if (marked) return this.aliases.get(marked) ?? [];
+    // Plugins put their own name in front: `content-manager.restore.success.message`
+    const rest = /^[\w-]+\.([\w-]+\.[\w.-]+)$/.exec(text)?.[1];
+    return rest ? this.lookup(rest) : [];
+  }
+
+  resolveMemberAlias(path: string): string[] {
+    return this.memberAliases.get(normalizeMember(path)) ?? [];
+  }
+
+  /** Resolves a text with values or tags in it, whatever their names are. */
+  resolveShape(text: string): string[] {
+    const shape = getTextShape(text);
+    return /\p{L}{2}/u.test(shape.replace(/<>|\{\}/g, '')) ? (this.shapes.get(shape) ?? []) : [];
   }
 
   isNamespace(text: string): boolean {
@@ -89,7 +221,8 @@ export class KeyIndex {
       const withoutNamespace = /^[\w$-]+(?:::|[|:])(.+)$/s.exec(text)?.[1];
       if (withoutNamespace) return this.lookup(withoutNamespace);
     }
-    return direct;
+    const marked = MARKED_KEY.exec(text)?.[1];
+    return marked ? this.lookup(marked) : direct;
   }
 
   /** Resolves `a.someKey` from generated accessors, ignoring case and word separators. */
@@ -98,8 +231,13 @@ export class KeyIndex {
     if (exact.length > 0) return exact;
     const normalized = this.members.get(normalizeMember(path)) ?? [];
     // Two different keys with the same normalized form cannot be told apart.
-    const bases = new Set(normalized.map((key) => key.replace(PLURAL_SUFFIX, '')));
-    return bases.size === 1 ? normalized : [];
+    const isOneKey = (keys: string[]) =>
+      new Set(keys.map((key) => key.replace(PLURAL_SUFFIX, ''))).size === 1;
+    if (isOneKey(normalized)) return normalized;
+    // Generated names with one separator for everything: `LocaleKeys.grid_settings_title`.
+    if (normalized.length > 0 || path.includes('.') || !path.includes('_')) return [];
+    const flat = this.flat.get(flatten(path)) ?? [];
+    return isOneKey(flat) ? flat : [];
   }
 
   /** All keys that start with the prefix. */
@@ -125,13 +263,16 @@ export class KeyIndex {
    * `errors.${code}.title` -> ['errors.', '.title'].
    * @returns The matching keys with the value that fills the gap
    */
-  resolvePattern(parts: string[]): Map<string, string> {
+  resolvePattern(parts: string[], isDeep = false): Map<string, string> {
     const [first = ''] = parts;
     const prefixes = [first];
     if (/[|:]/.test(first)) {
       prefixes.push(first.replace(/::|[|:]/g, '.'));
       const withoutNamespace = /^[\w$-]+(?:::|[|:])(.+)$/s.exec(first)?.[1];
       if (withoutNamespace) prefixes.push(withoutNamespace);
+    }
+    if (this.omittedPrefixes.length > 0 && isSpecificPrefix(first)) {
+      prefixes.push(...this.omittedPrefixes.map((prefix) => `${prefix}.${first}`));
     }
     for (const prefix of prefixes) {
       if (!isSpecificPrefix(prefix)) continue;
@@ -140,7 +281,7 @@ export class KeyIndex {
       const rest = parts
         .slice(1)
         .map((part) => part.replace(/[|:]/g, '.').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-      const pattern = new RegExp(`^${['', ...rest].join('([^.]+)')}$`);
+      const pattern = new RegExp(`^${['', ...rest].join(isDeep ? '(.+)' : '([^.]+)')}$`);
       const needsBoundary = /[a-z\d]$/.test(prefix);
       const matches = new Map<string, string>();
       for (const key of candidates) {

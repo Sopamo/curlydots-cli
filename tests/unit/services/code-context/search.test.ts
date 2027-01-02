@@ -65,6 +65,35 @@ describe('key spellings', () => {
     ['React attribute', 'a.tsx', '<Trans i18nKey="menu.open" />', 'menu.open'],
     ['Handlebars helper', 'a.html', '<b>{{t "menu.open"}}</b>', 'menu.open'],
     ['call over several lines', 'a.ts', "t(\n  'menu.open',\n)", 'menu.open'],
+    ['tagged template', 'a.ts', 't`Save changes`', 'Save changes'],
+    ['tagged template with values', 'a.ts', 't`Hello ${user.name}!`', 'Hello {name}!'],
+    ['namespace option', 'a.ts', "t('open', { ns: 'menu' })", 'menu.open'],
+    ['selector function', 'a.ts', 't($ => $.menu.open)', 'menu.open'],
+    ['joined strings in C', 'a.cpp', 'tr("Save all "\n   "changes")', 'Save all changes'],
+    ['concatenated text', 'a.ts', "t('Save all ' +\n  'changes')", 'Save all changes'],
+    ['unicode escape', 'a.ts', "t('Loading file\\u2026')", 'Loading file…'],
+    ['Android code', 'a.kt', 'getString(R.string.menu_open)', 'menu_open'],
+    ['Android code in a chain', 'a.kt', 'text(R.string.menu_open).format(1)', 'menu_open'],
+    ['Android layout', 'a.xml', '<Button android:text="@string/menu_open" />', 'menu_open'],
+    ['Eclipse manifest', 'plugin.xml', '<view name="%menu.open" />', 'menu.open'],
+    ['marker in a template', 'a.html', '<b>%LANG:menu_open%</b>', 'menu_open'],
+    [
+      'text in a component',
+      'a.tsx',
+      '<Trans>Save <b>all</b> files</Trans>',
+      'Save <0>all</0> files',
+    ],
+    ['text in a Handlebars block', 'a.hbs', '{{#tr}}Save all files{{/tr}}', 'Save all files'],
+    ['multi-line helper', 'a.hbs', '{{t "Save all\n    files"}}', 'Save all files'],
+    [
+      'form of a plural message',
+      'a.hbs',
+      '{{t "{count, plural, one {# new file} other {# new files}}"}}',
+      '{count, plural, one {# new file} other {# new files}}',
+    ],
+    ['apostrophe in a comment', 'a.ts', "// don't\nt('menu.open') // isn't", 'menu.open'],
+    ['parameter in the key', 'a.dart', "t('menu.open')", 'menu(rich).open'],
+    ['shell argument', 'a.sh', 'echo "$(translate menu.open.now)"', 'menu.open.now'],
   ];
   for (const [name, file, code, key] of cases) {
     it(`finds: ${name}`, async () => {
@@ -107,11 +136,102 @@ describe('key prefixes from the surrounding code', () => {
   });
 });
 
+describe('helpers and variables for a part of the catalog', () => {
+  it('follows a helper that adds the start of the key', async () => {
+    const { usages } = await search(
+      { 'a.ts': "const say = (key) => t(`alerts.${key}`);\nsay('saved');\nsay('failed');" },
+      ['alerts.saved', 'alerts.failed'],
+    );
+    expect(usages('alerts.saved')[0]).toBe('a.ts:2');
+    expect(usages('alerts.failed')[0]).toBe('a.ts:3');
+  });
+
+  it('follows an exported helper into other files', async () => {
+    const { usages } = await search(
+      {
+        'say.ts': 'export function say(key) { return t(`alerts.${key}`); }',
+        'a.ts': "import { say } from './say';\nsay('saved');\nsay('failed');",
+      },
+      ['alerts.saved', 'alerts.failed'],
+    );
+    expect(usages('alerts.saved')[0]).toBe('a.ts:2');
+  });
+
+  it('follows a variable for a part of a typed catalog', async () => {
+    const { usages } = await search(
+      { 'a.tsx': 'const copy = i18n.t.menu.file;\ncopy.open;\ncopy.saveAs;' },
+      ['menu.file.open', 'menu.file.saveAs'],
+    );
+    expect(usages('menu.file.open')).toEqual(['a.tsx:2']);
+    expect(usages('menu.file.saveAs')).toEqual(['a.tsx:3']);
+  });
+});
+
+describe('spellings learned from the project', () => {
+  const actions = ['open.file', 'close.file', 'save.file', 'print.page', 'undo.step'];
+  const calls = actions.map((action) => `t('${action}');`).join('\n');
+
+  it('learns the start of the keys that the code leaves out', async () => {
+    const { usages } = await search(
+      { 'a.ts': calls },
+      actions.map((action) => `translation.${action}`),
+    );
+    expect(usages('translation.save.file')).toEqual(['a.ts:3']);
+  });
+
+  it('learns nothing from a single text', async () => {
+    const { get } = await search({ 'a.ts': "log('open.file')" }, ['translation.open.file']);
+    expect(get('translation.open.file').usages).toHaveLength(0);
+  });
+
+  it('tells equal endings apart by names in the file', async () => {
+    const namespaces = ['users', 'groups', 'teams', 'roles', 'files'];
+    const files = Object.fromEntries(
+      namespaces.map((name) => [
+        `${name}/page.ts`,
+        `t('${name}.only.text');\nt('${name}.more.text');\nt('${name}.last.text');\nt('page.title');`,
+      ]),
+    );
+    const endings = ['only.text', 'more.text', 'last.text'];
+    const { usages } = await search(files, [
+      ...namespaces.flatMap((name) => endings.map((ending) => `app.${name}.${ending}`)),
+      ...namespaces.map((name) => `app.${name}.page.title`),
+    ]);
+    expect(usages('app.users.only.text')).toEqual(['users/page.ts:1']);
+  });
+
+  const texts = Array.from({ length: 24 }, (_, i) => `Show the page number ${i}`);
+  const sourceTexts = new Map(texts.map((text, i) => [`page_${i}`, text]));
+
+  it('finds source texts when the code contains them instead of the keys', async () => {
+    const { usages } = await search(
+      { 'a.ts': texts.map((text) => `t('${text}');`).join('\n') },
+      [...sourceTexts.keys()],
+      { sourceTexts },
+    );
+    expect(usages('page_7')).toEqual(['a.ts:8']);
+  });
+
+  it('ignores source texts when the code contains the keys', async () => {
+    const { usages } = await search(
+      {
+        'a.ts': [...sourceTexts.keys()].map((key) => `t('${key}');`).join('\n'),
+        'b.ts': texts.map((text) => `t('${text}');`).join('\n'),
+      },
+      [...sourceTexts.keys()],
+      { sourceTexts },
+    );
+    expect(usages('page_7')).toEqual(['a.ts:8']);
+  });
+});
+
 describe('keys assembled at runtime', () => {
   const keys = ['errors.timeout', 'errors.offline'];
   const cases: Array<[name: string, code: string]> = [
     ['template literal', 't(`errors.${code}`)'],
     ['concatenation', "t('errors.' + code)"],
+    ['namespace option', "t(`${code}`, { ns: 'errors' })"],
+    ['namespace of the function', "const t = useTranslations('errors'); t(`${code}`)"],
   ];
   for (const [name, code] of cases) {
     it(`finds: ${name}`, async () => {
@@ -130,6 +250,29 @@ describe('keys assembled at runtime', () => {
     ]);
     expect(get('steps.belt.title').usages).toHaveLength(1);
     expect(get('steps.belt.hint').usages).toHaveLength(0);
+  });
+
+  it('matches every part of a longer concatenation', async () => {
+    const { get } = await search({ 'a.ts': "t('steps.' + type + '.title.' + size)" }, [
+      'steps.belt.title.small',
+      'steps.belt.hint.small',
+    ]);
+    expect(get('steps.belt.title.small').usages).toHaveLength(1);
+    expect(get('steps.belt.hint.small').usages).toHaveLength(0);
+  });
+
+  it('understands the string formats of other languages', async () => {
+    const { get } = await search(
+      {
+        'a.swift': 'let a = t("errors.\\(code)")',
+        'b.rs': 'let b = t(&format!("steps.{name}.title"));',
+        'c.py': 'c = t(f"states.{name}")',
+      },
+      ['errors.timeout', 'steps.belt.title', 'states.open'],
+    );
+    expect(get('errors.timeout').usages).toHaveLength(1);
+    expect(get('steps.belt.title').usages).toHaveLength(1);
+    expect(get('states.open').usages).toHaveLength(1);
   });
 
   it('resolves a prefix constant to the exact key', async () => {
@@ -259,6 +402,11 @@ describe('files', () => {
       { translationsDirs: ['apps/*/texts'] },
     );
     expect(get('menu.open').missing?.reason).toBe('not-found');
+  });
+
+  it('ignores generated code', async () => {
+    const { get } = await search({ 'routes.gen.ts': "t('menu.open')" }, ['menu.open']);
+    expect(get('menu.open').usages).toHaveLength(0);
   });
 
   it('names the extension that is missing in the search', async () => {

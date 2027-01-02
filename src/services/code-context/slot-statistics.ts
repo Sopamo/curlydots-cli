@@ -1,4 +1,4 @@
-import { isKnownSlot, type Slot } from './slots';
+import { isCertainSlot, isKnownSlot, type Slot, type SlotKind } from './slots';
 
 export type SlotTrust = 'trusted' | 'unknown' | 'rejected';
 
@@ -8,7 +8,7 @@ interface Count {
 }
 
 /** Enough different strings to judge a position. */
-const MAX_TRACKED_TEXTS = 5000;
+const MAX_TRACKED_TEXTS = 20_000;
 
 /**
  * Learns from a project which code positions hold translation keys. In a project where 200 of 210
@@ -42,7 +42,26 @@ export class SlotStatistics {
     return qualified === 'trusted' ? qualified : trust;
   }
 
+  /** A good part of the strings in this position are keys, but not enough to trust all of them. */
+  isPlausible(slot: Slot): boolean {
+    const count = this.counts.get(`${slot.kind}:${slot.name}`);
+    return !!count && count.keys.size >= 10 && count.keys.size >= count.texts.size * 0.4;
+  }
+
+  /** Texts in positions that usually hold keys, although no key has this spelling. */
+  *getUnknownTexts(): Generator<{ isKnownSlot: boolean; unknown: string[] }> {
+    for (const [id, { texts, keys }] of this.counts) {
+      const colon = id.indexOf(':');
+      const slot: Slot = { kind: id.slice(0, colon) as SlotKind, name: id.slice(colon + 1) };
+      yield {
+        isKnownSlot: isKnownSlot(slot),
+        unknown: [...texts].filter((text) => !keys.has(text)),
+      };
+    }
+  }
+
   private judge(slot: Slot): SlotTrust {
+    if (isCertainSlot(slot)) return 'trusted';
     const count = this.counts.get(`${slot.kind}:${slot.name}`);
     if (!count || slot.name === '') return 'unknown';
     const keys = count.keys.size;
@@ -59,6 +78,7 @@ export class SlotStatistics {
       // Enums share many words with a catalog: `LibraryTab.Movies`, `ItemKind.Episode`.
       return keys >= 20 && share >= 0.9 ? 'trusted' : 'rejected';
     }
+    if (slot.kind === 'scope') return keys >= 2 && share >= 0.5 ? 'trusted' : 'rejected';
     const isProperty = slot.kind === 'property';
     if (keys >= 5 && share >= (isProperty ? 0.8 : 0.6)) return 'trusted';
     if (isProperty && keys >= 10 && share >= 0.65) return 'trusted';

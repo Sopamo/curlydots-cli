@@ -16,6 +16,8 @@ export type SlotKind =
   | 'member'
   | 'text'
   | 'placeholder'
+  /** Through a helper or variable that adds the start of the key. */
+  | 'scope'
   | 'other';
 
 export interface Slot {
@@ -40,14 +42,21 @@ const KNOWN_SLOTS: Partial<Record<SlotKind, RegExp>> = {
   property: /^(?:i18nKey|translationKey|labelKey|titleKey|messageKey|translation_key)$/,
   pipe: /^(?:translate|t|trans|transloco|i18n|i18next|localize|tr|lang)$/,
   method: /^(?:tr|t|translate|i18n|localized|trParams|plural)$/,
-  member: /^(?:\$?t|LL|S|m|loc|strings|LocaleKeys)$|transl|l10n|i18n|locali[sz]/i,
+  member: /^(?:\$?t|\$|R\.string|LL|S|m|loc|strings|LocaleKeys)$|transl|l10n|i18n|locali[sz]/i,
 };
+/** Every string in these positions is a key or a translatable text. */
+const CERTAIN_MEMBERS = new Set(['$', 'R.string']);
 const KNOWN_TAGS =
   /^(?:Trans|Translate|Translation|FormattedMessage|FormatMessage|FormattedHTMLMessage|I18n|i18n-t|Localized|T)\.(?:id|key|path|keypath|i18nKey|k)$/;
 
 export function isKnownSlot(slot: Slot): boolean {
   if (slot.kind === 'attribute' && KNOWN_TAGS.test(slot.qualifiedName ?? '')) return true;
   return KNOWN_SLOTS[slot.kind]?.test(slot.name) ?? false;
+}
+
+/** Accessors that exist for nothing but translations. */
+export function isCertainSlot(slot: Slot): boolean {
+  return slot.kind === 'member' && CERTAIN_MEMBERS.has(slot.name);
 }
 
 const MAX_LOOKBEHIND = 400;
@@ -183,11 +192,36 @@ export function describeSlot(content: string, open: number, close: number): Slot
   return slot;
 }
 
+/** Android and .NET catalogs: `<string name="some_key">`, `<data name="SomeKey"`. */
+function isDefinition(content: string, equals: number): boolean {
+  return (
+    content[equals] === '=' &&
+    /<(?:string|plurals|string-array|data|public|java-symbol)\s[^<>]*\bname\s*$/.test(
+      content.slice(Math.max(0, equals - 200), equals),
+    )
+  );
+}
+
+/** Function around a selector: `t` in `t(($) => $.menu.open)`. */
+export function findSelectorRoot(content: string, offset: number): string | undefined {
+  return /([\w$]+)\s*(?:<[^<>()]*>)?\(\s*\(?\s*\$\s*\)?\s*=>\s*\(?\s*$/.exec(
+    content.slice(Math.max(0, offset - 100), offset),
+  )?.[1];
+}
+
 function describeBefore(content: string, open: number, after: string): Slot {
+  // t`Some text`
+  if (content[open] === '`' && WORD.test(content[open - 1] ?? '')) {
+    return readCallee(content, open) ?? OTHER;
+  }
   const previous = skipSpaceBack(content, open - 1);
   const character = content[previous] ?? '';
-  const isPropertyName = /^\s*(?:=>|:(?!:))/.test(after) && /[{,([]/.test(character);
-  if (isPropertyName) return EXCLUDED;
+  const startsLine = character !== '?' && content.slice(previous + 1, open).includes('\n');
+  const isPropertyName =
+    /^\s*(?:=>|\??:(?!:))/.test(after) && (/[{,([;]/.test(character) || startsLine);
+  // Types and generated catalogs: `["some.key"](): string`, `["some.key"]: "Text"`.
+  const isComputedName = character === '[' && /^\]\s*(?:\(\s*\)\s*:|\??:(?!:))/.test(after);
+  if (isPropertyName || isComputedName || isDefinition(content, previous)) return EXCLUDED;
   const concatenated = /^\s*\+(?!\+)/.test(after) || /^\s*\.\s*[$\w]+[\s$([-]/.test(after);
 
   const slot = ((): Slot => {
@@ -209,6 +243,11 @@ function describeBefore(content: string, open: number, after: string): Slot {
       case '&':
       case ',':
         return climbToCall(content, previous);
+      case '[': {
+        // `LL['some.key']`
+        const name = wordEndingAt(content, previous - 1);
+        return name !== '' && after.startsWith(']') ? { kind: 'member', name } : OTHER;
+      }
       case '+':
         return EXCLUDED;
       default: {

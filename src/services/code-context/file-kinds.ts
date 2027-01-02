@@ -12,11 +12,11 @@ const CATALOG_DIRECTORY =
   /(?:^|\/)(?:_?locales?|i18n|l10n|lang|langs|languages?|translations?|messages|strings)\//i;
 
 const DATA_EXTENSION =
-  /\.(?:json5?|jsonc|ya?ml|po|pot|mo|xliff?|xlf|arb|properties|strings|resx|toml|csv|ftl)$/i;
+  /\.(?:json5?|jsonc|ya?ml|po|pot|mo|xliff?|xlf|arb|properties|strings|resx|toml|ini|csv|ftl)$/i;
 
 /** Files that never show how a text is used. */
 const NOISE_FILE =
-  /\.(?:md|mdx|markdown|rst|txt|log|lock|map|snap|svg|css|scss|sass|less|styl|csv|po|pot|xliff?|xlf|arb|resx|ftl|patch|diff|sql|ipynb)$|(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|composer\.lock)$/i;
+  /\.(?:md|mdx|markdown|rst|txt|log|lock|map|snap|svg|css|scss|sass|less|styl|csv|po|pot|xliff?|xlf|arb|resx|strings|xcstrings|stringsdict|ftl|patch|diff|sql|ipynb)$|\.(?:gen|generated)\.(?:d\.)?[a-z]+$|^\.[^/]+\/.*\.json$|(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|composer\.lock)$/i;
 
 /** Source files worth a look when `--extensions` leaves them out. */
 const SOURCE_FILE =

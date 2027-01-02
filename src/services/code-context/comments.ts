@@ -19,6 +19,10 @@ export function findCommentRanges(content: string, extension: string): Range[] {
 }
 
 export function isInRanges(ranges: Range[], offset: number): boolean {
+  return findRange(ranges, offset) !== undefined;
+}
+
+export function findRange(ranges: Range[], offset: number): Range | undefined {
   let low = 0;
   let high = ranges.length - 1;
   while (low <= high) {
@@ -26,7 +30,7 @@ export function isInRanges(ranges: Range[], offset: number): boolean {
     const [start, end] = ranges[middle] ?? [0, 0];
     if (offset < start) high = middle - 1;
     else if (offset >= end) low = middle + 1;
-    else return true;
+    else return [start, end];
   }
-  return false;
+  return undefined;
 }

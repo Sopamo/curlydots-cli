@@ -1,0 +1,150 @@
+/** Finds functions and variables that stand for the start of a key. */
+
+import type { KeyIndex } from './key-index';
+
+export interface Scope {
+  offset: number;
+  prefixes: string[];
+  /** Set when it takes more to prove that the scope is about translations. */
+  helper?: string;
+}
+
+/** Name of a function or variable -> its scopes, in the order of the file. */
+export type Scopes = Map<string, Scope[]>;
+
+/** Name of a function -> starts of keys that it adds. */
+export type HelperScopes = Map<string, Set<string>>;
+
+const SCOPE_FACTORY = /trans|i18n|intl|locale|lang|scoped|fixedt|^t$|^get[A-Z]?t$/i;
+const SCOPE_DECLARATION =
+  /(\{[^{}]{1,200}\}|\[[^[\]]{1,80}\]|(?<![\w$])[\w$]+)\s*=\s*(?:await\s+)?([\w$.]+)\s*(?:<[^<>()]*>)?\(([^()]{1,300})\)/g;
+
+function addScope(scopes: Scopes, name: string, scope: Scope): void {
+  const list = scopes.get(name);
+  if (list) list.push(scope);
+  else scopes.set(name, [scope]);
+}
+
+/** `home.footer` also means `footer` when the catalog itself is called `home`. */
+function findScopeNamespaces(literal: string, index: KeyIndex): string[] {
+  const exact = index.findNamespaces(literal);
+  const dot = literal.indexOf('.');
+  return exact.length > 0 || dot < 0 ? exact : index.findNamespaces(literal.slice(dot + 1));
+}
+
+/**
+ * Finds translation functions bound to a key prefix:
+ * `const t = useTranslations('members')`, `const { t } = useTranslation('ns', { keyPrefix: 'a' })`.
+ */
+export function findScopes(content: string, index: KeyIndex): Scopes {
+  const scopes: Scopes = new Map();
+  for (const match of content.matchAll(SCOPE_DECLARATION)) {
+    const [, target = '', factory = '', args = ''] = match;
+    const factoryName = factory.split('.').at(-1) ?? '';
+    const isTranslation = SCOPE_FACTORY.test(factoryName);
+
+    const literals = [...args.matchAll(/(['"`])([\w$.:|/-]+)\1/g)].map((m) =>
+      (m[2] ?? '').replace(/::|[|:]/g, '.'),
+    );
+    const candidates = literals.length > 1 ? [literals.join('.'), ...literals] : literals;
+    const prefixes = [
+      ...new Set(candidates.flatMap((candidate) => findScopeNamespaces(candidate, index))),
+    ];
+    if (!isTranslation && prefixes.length === 0) continue;
+    const names = /^[{[]/.test(target)
+      ? target
+          .slice(1, -1)
+          .split(',')
+          .map((part) => part.split(':').at(-1)?.split('=')[0]?.trim() ?? '')
+      : [target];
+    for (const name of names) {
+      if (!/^[\w$]+$/.test(name)) continue;
+      // Also keep declarations without prefix: they end the previous scope.
+      addScope(scopes, name, {
+        offset: match.index,
+        prefixes,
+        ...(isTranslation ? {} : { helper: `${factoryName}()` }),
+      });
+    }
+  }
+  return scopes;
+}
+
+/** The scope that applies to a name at a position. */
+export function findPrefixes(scopes: Scopes, name: string, offset: number): Scope | undefined {
+  let result: Scope | undefined;
+  for (const scope of scopes.get(name) ?? []) {
+    if (scope.offset > offset) break;
+    result = scope;
+  }
+  return result;
+}
+
+const FUNCTION_HEADER =
+  /(export\s+(?:default\s+)?(?:async\s+)?)?(?:function|const|let|var|func|def|fn|fun)\s+([\w$]+)\s*(?:=[^;(]{0,60})?(?:\((?=\s*\())?(?:<[^<>]*>)?\(([^()]{0,300})\)/g;
+const ADDED_PREFIX =
+  /`([\w$.-]*)(?:\$\{([A-Za-z_]\w*)\}([\w$-]*\.))?\$\{(\w+)\}`|(['"])([\w$-]+(?:\.[\w$-]+)*\.)\5\s*\+\s*(\w+)\b/g;
+
+/**
+ * Finds functions that add the start of a key: `const say = (key) => t(`alerts.${key}`)`.
+ * Adds them to the scopes and returns those that other files can import.
+ */
+export function collectHelperScopes(
+  content: string,
+  index: KeyIndex,
+  scopes: Scopes,
+  projectHelpers?: HelperScopes,
+): HelperScopes {
+  const helpers: HelperScopes = new Map();
+  const local: HelperScopes = new Map();
+  for (const match of content.matchAll(ADDED_PREFIX)) {
+    const [, start = '', constant, afterConstant = '', variable, , concatenated, operand] = match;
+    const parameter = variable ?? operand ?? '';
+    let prefix = concatenated ?? start;
+    if (constant) {
+      const value = new RegExp(
+        `\\b${constant}\\s*(?::\\s*\\w+\\s*)?=\\s*(['"\`])([\\w.-]+)\\1`,
+      ).exec(content);
+      if (!value) continue;
+      prefix = `${start}${value[2]}${afterConstant}`;
+    }
+    if (!prefix.endsWith('.')) continue;
+    const namespaces = index.findNamespaces(prefix.slice(0, -1));
+    if (namespaces.length === 0) continue;
+
+    const before = content.slice(Math.max(0, match.index - 500), match.index);
+    const header = [...before.matchAll(FUNCTION_HEADER)].at(-1);
+    const [, exported, name = '', parameters = ''] = header ?? [];
+    if (name === '' || !new RegExp(`(?:^|[^\\w$])${parameter}\\b`).test(parameters)) continue;
+    for (const target of exported ? [local, helpers] : [local]) {
+      target.set(name, new Set([...(target.get(name) ?? []), ...namespaces]));
+    }
+  }
+  for (const [name, prefixes] of [...local, ...(projectHelpers ?? [])]) {
+    if (scopes.has(name) || (!local.has(name) && !content.includes(name))) continue;
+    addScope(scopes, name, { offset: 0, prefixes: [...prefixes] });
+  }
+  return helpers;
+}
+
+/** Variables for a part of a typed catalog: `const copy = useI18n().t.assistant.thread`. */
+export function collectMemberScopes(content: string, index: KeyIndex): Scopes {
+  const scopes: Scopes = new Map();
+  for (const match of content.matchAll(
+    /\b(?:const|let|var|final|val)\s+(\w+)(?:\s*:\s*[\w<>[\].'"]+)?\s*=\s*([\w$]+(?:\(\w*\))?(?:[!?]?\.[\w$]+(?:\(\w*\))?)+)(?=\s*(?:;|\n|$))/g,
+  )) {
+    const [, name = '', chain = ''] = match;
+    const names = chain.split(/[!?]?\./);
+    let scope: Scope = { offset: match.index, prefixes: [] };
+    for (let start = 1; start < names.length; start++) {
+      const path = names.slice(start).join('.');
+      if (!index.isNamespace(path)) continue;
+      const receiver = (names[start - 1] ?? '').replace(/\(.*\)$/, '()');
+      scope = { offset: match.index, prefixes: [path], helper: `${receiver}.*` };
+      break;
+    }
+    // Also keep other declarations: they end the previous scope.
+    addScope(scopes, name, scope);
+  }
+  return scopes;
+}

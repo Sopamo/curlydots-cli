@@ -165,6 +165,7 @@ export async function findContextForKeys(
   const searchResults = await searchCodeContext({
     keys: keys.map(({ key }) => key),
     knownKeys: options.knownKeys,
+    sourceTexts: new Map(keys.map(({ key, sourceValue }) => [key, sourceValue])),
     searchDir,
     extensions,
     translationsDirs,

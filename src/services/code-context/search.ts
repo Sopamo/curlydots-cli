@@ -7,7 +7,7 @@
  */
 
 import { listFilesRespectingGitIgnore } from '../../utils/git-aware-files';
-import { findCommentRanges, isInRanges, type Range } from './comments';
+import { findCommentRanges, isInRanges } from './comments';
 import {
   createCatalogMatcher,
   getExtension,
@@ -15,10 +15,12 @@ import {
   isSourceFile,
   isTestFile,
 } from './file-kinds';
-import { KeyIndex } from './key-index';
+import { KeyIndex, type Spellings } from './key-index';
 import { collectReferences } from './references';
+import type { HelperScopes } from './scopes';
 import { SlotStatistics } from './slot-statistics';
-import type { Slot } from './slots';
+import { isKnownSlot, type Slot } from './slots';
+import { learnSpellings } from './spellings';
 
 /**
  * Why a key has no context:
@@ -55,6 +57,8 @@ export interface SearchOptions {
   keys: string[];
   /** All keys of the project; more keys make the search more certain. */
   knownKeys?: Iterable<string>;
+  /** Source texts, for projects that use them instead of the keys. */
+  sourceTexts?: Map<string, string>;
   searchDir: string;
   /** Empty for all files. */
   extensions: string[];
@@ -77,13 +81,22 @@ interface Hit {
   slot: Slot;
   strength: 'strong' | 'medium' | 'weak';
   scoped: boolean;
+  isAlias: boolean;
+  /** The text is long enough, or has spaces like a source text, to be no coincidence. */
+  isClear: boolean;
   inComment: boolean;
 }
 
-interface DynamicHit extends Omit<Hit, 'strength' | 'scoped'> {
+interface DynamicHit extends Omit<Hit, 'strength' | 'scoped' | 'isAlias' | 'isClear'> {
+  /** Only names the namespace of the keys. */
+  isHint: boolean;
+  /** Keys whose missing part has dots in it, with that part. They need further proof. */
+  unconfirmed: Map<string, string>;
   /** Number of characters of the key that are written in the code. */
   staticLength: number;
   hasNamespace: boolean;
+  /** The code contains more of the key than its first segment. */
+  isPrecise: boolean;
   needsTrust: boolean;
   /** Matching keys, and whether the file also contains the value that completes the key. */
   matches: Map<string, boolean>;
@@ -133,7 +146,7 @@ function createLineLookup(content: string): (offset: number) => number {
 /** Strings and property names without spaces, such as `'sunday'` or `sunday:`. */
 function collectValues(content: string): Set<string> {
   const values = new Set<string>();
-  for (const match of content.matchAll(/(?<=(['"`]))[\w-]+(?=\1)|[\w-]+(?=\??:)/g)) {
+  for (const match of content.matchAll(/(?<=(['"`]))[\w.-]+(?=\1)|[\w-]+(?=\??:)/g)) {
     values.add(match[0]);
   }
   return values;
@@ -171,11 +184,16 @@ async function listFiles(options: SearchOptions): Promise<SourceFile[]> {
 function rateHit(hit: Hit, statistics: SlotStatistics): number {
   if (hit.scoped) return 100;
   const trust = statistics.getTrust(hit.slot);
-  if (trust === 'trusted') return 100;
+  // Names such as `permission.update` end keys as well as they name events.
+  if (trust === 'trusted') return !hit.isAlias ? 100 : isKnownSlot(hit.slot) ? 90 : 30;
   if (hit.strength === 'weak') return 0;
-  if (hit.slot.kind === 'member' || hit.slot.kind === 'placeholder' || hit.slot.kind === 'text') {
-    return 0;
+  // A whole sentence between tags is the text itself.
+  if (hit.slot.kind === 'text') return hit.strength === 'strong' ? 40 : 0;
+  if (hit.slot.kind === 'member' && hit.strength === 'strong') {
+    return statistics.isPlausible(hit.slot) ? 40 : 0;
   }
+  if (['member', 'placeholder', 'scope'].includes(hit.slot.kind)) return 0;
+  if (hit.isAlias) return hit.isClear && trust !== 'rejected' ? 30 : 0;
   if (hit.strength === 'strong') return trust === 'rejected' ? 40 : 60;
   return trust === 'rejected' ? 0 : 50;
 }
@@ -200,91 +218,138 @@ function rankUsages(
     .map((entry) => entry.usage);
 }
 
-/** Below this share of otherwise unused keys, a pattern needs further proof. */
-const MIN_UNMENTIONED_SHARE = 0.3;
+/**
+ * `common.${weekday}` fits all keys in `common`, but most of them are used directly. The others are
+ * more likely unused than weekdays. The fewer keys are left to the pattern, the more proof it needs.
+ */
+const SHARE_WITHOUT_PROOF = 0.7;
+const SHARE_WITH_VALUE_IN_PROJECT = 0.3;
 
 type RatedHit = { hit: DynamicHit; rating: number };
 
 /** Assigns the places that assemble keys at runtime to the keys they can produce. */
-function collectAssembledKeys(
-  hits: DynamicHit[],
-  mentionedKeys: Set<string>,
-  statistics: SlotStatistics,
-): Map<string, RatedHit[]> {
+function collectAssembledKeys({
+  dynamicHits,
+  mentionedKeys,
+  statistics,
+  projectValues,
+}: ScanResult): Map<string, RatedHit[]> {
   const assembled = new Map<string, RatedHit[]>();
-  for (const hit of hits) {
+  for (const hit of dynamicHits) {
     if (hit.inComment) continue;
     const isTrusted = statistics.getTrust(hit.slot) === 'trusted';
     // Outside of a translation call only a clear key prefix counts: `settings.tabs.${name}`.
     if (!isTrusted && (hit.needsTrust || !hit.hasNamespace)) continue;
 
-    // `common.${weekday}` fits all keys in `common`, but most of them are used directly. The
-    // others are more likely unused than weekdays.
-    const unmentioned = [...hit.matches.keys()].filter((key) => !mentionedKeys.has(key)).length;
-    const isBroad = unmentioned / hit.matches.size < MIN_UNMENTIONED_SHARE;
-    const entry = { hit, rating: (isTrusted ? 1000 : 0) + hit.staticLength };
-    for (const [key, isConfirmed] of hit.matches) {
-      if (isBroad && !isConfirmed) continue;
+    const entry = { hit, rating: hit.isHint ? 0 : (isTrusted ? 1000 : 0) + hit.staticLength };
+    const assign = (key: string) => {
       const list = assembled.get(key);
       if (list) list.push(entry);
       else assembled.set(key, [entry]);
+    };
+    const unmentioned = [...hit.matches.keys()].filter((key) => !mentionedKeys.has(key)).length;
+    const share = unmentioned / hit.matches.size;
+    for (const [key, isConfirmed] of hit.matches) {
+      const hasProof =
+        isConfirmed ||
+        share >= SHARE_WITHOUT_PROOF ||
+        (share >= SHARE_WITH_VALUE_IN_PROJECT && hasValue(key, projectValues));
+      if (hasProof) assign(key);
+    }
+    const isLoose = hit.matches.size === 0 && (isTrusted || hit.isPrecise);
+    for (const [key, value] of hit.unconfirmed) {
+      // Nothing else fits: class names in `meta.${type}.${property}.name`
+      if (projectValues.has(value) || (isLoose && !mentionedKeys.has(key))) {
+        assign(key);
+      }
     }
   }
   return assembled;
 }
 
-export async function searchCodeContext(
-  options: SearchOptions,
-): Promise<Map<string, KeySearchResult>> {
-  const knownKeys = new Set([...(options.knownKeys ?? []), ...options.keys]);
-  const index = new KeyIndex(knownKeys);
-  const statistics = new SlotStatistics(knownKeys.size);
-  const wanted = new Set(options.keys);
-  const hits = new Map<string, Hit[]>();
+function hasValue(key: string, values: Set<string>): boolean {
+  return key.split('.').some((segment, position) => position > 0 && values.has(segment));
+}
+
+interface ScanResult {
+  statistics: SlotStatistics;
+  hits: Map<string, Hit[]>;
   /** Keys that the code spells out, also those nobody asked for. */
+  mentionedKeys: Set<string>;
+  dynamicHits: DynamicHit[];
+  usedScopes: Set<string>;
+  helpers: HelperScopes;
+  /** Strings and names anywhere in the code that can complete a key. */
+  projectValues: Set<string>;
+}
+
+async function scanFiles(
+  files: SourceFile[],
+  index: KeyIndex,
+  knownKeyCount: number,
+  wanted: Set<string>,
+  projectHelpers: HelperScopes | undefined,
+  onFile: () => void,
+): Promise<ScanResult> {
+  const statistics = new SlotStatistics(knownKeyCount);
+  const hits = new Map<string, Hit[]>();
   const mentionedKeys = new Set<string>();
   const dynamicHits: DynamicHit[] = [];
-  const files = await listFiles(options);
+  const usedScopes = new Set<string>();
+  const helpers: HelperScopes = new Map();
+  const projectValues = new Set<string>();
+  const aliasMentions: Array<{ keys: string[]; slot: Slot }> = [];
 
-  let next = 0;
-  let completed = 0;
+  const queue = files.values();
   async function worker(): Promise<void> {
-    while (next < files.length) {
-      const file = files[next++];
-      if (!file) continue;
+    for (const file of queue) {
       const content = await readSource(file.path);
       if (content !== null) scanFile(file, content);
-      completed++;
-      options.onFile?.(completed, files.length);
+      onFile();
     }
   }
 
   function scanFile(file: SourceFile, content: string): void {
     file.isTest = isTestFile(file.relativePath, content);
     const countsForStatistics = file.isSearched && !file.isTest;
-    const { references, dynamic } = collectReferences(
+    const comments = findCommentRanges(content, file.extension);
+    const found = collectReferences(
       content,
       file.relativePath,
       index,
       (slot, text, isKey) => {
         if (countsForStatistics) statistics.observe(slot, text, isKey);
       },
+      comments,
+      projectHelpers,
     );
-    if (references.length === 0 && dynamic.length === 0) return;
+    const { references, dynamic } = found;
+    if (countsForStatistics) {
+      for (const scope of found.usedScopes) usedScopes.add(scope);
+      for (const [name, prefixes] of found.helpers) {
+        helpers.set(name, new Set([...(helpers.get(name) ?? []), ...prefixes]));
+      }
+    }
+    if (references.length === 0 && dynamic.length === 0) {
+      if (countsForStatistics) addValues(content);
+      return;
+    }
 
     const getLine = createLineLookup(content);
-    let comments: Range[] | undefined;
-    const describe = (offset: number) => {
-      comments ??= findCommentRanges(content, file.extension);
-      return { file, line: getLine(offset), inComment: isInRanges(comments, offset) };
-    };
-    for (const { keys, offset, slot, strength, scoped } of references) {
+    const describe = (offset: number) => ({
+      file,
+      line: getLine(offset),
+      inComment: isInRanges(comments, offset),
+    });
+    for (const { keys, offset, slot, strength, scoped, isAlias = false, isText } of references) {
       if (countsForStatistics) {
-        for (const key of keys) mentionedKeys.add(key);
+        if (isAlias) aliasMentions.push({ keys, slot });
+        else for (const key of keys) mentionedKeys.add(key);
       }
       const wantedKeys = keys.filter((key) => wanted.has(key));
       if (wantedKeys.length === 0) continue;
-      const hit: Hit = { ...describe(offset), slot, strength, scoped };
+      const isClear = strength === 'strong' || (strength === 'medium' && isText === true);
+      const hit: Hit = { ...describe(offset), slot, strength, scoped, isAlias, isClear };
       for (const key of wantedKeys) {
         const list = hits.get(key);
         if (list) list.push(hit);
@@ -293,26 +358,82 @@ export async function searchCodeContext(
     }
     if (!countsForStatistics) return;
     let values: Set<string> | undefined;
-    for (const { parts, offset, slot, needsTrust = false } of dynamic) {
-      const matches = index.resolvePattern(parts);
-      if (matches.size === 0) continue;
+    for (const { parts, offset, slot, ...details } of dynamic) {
+      const { needsTrust = false, isDeep = false, isHint = false } = details;
       values ??= collectValues(content);
       const confirmed = new Map<string, boolean>();
-      for (const [key, value] of matches) confirmed.set(key, values.has(value));
+      for (const [key, value] of index.resolvePattern(parts, isDeep)) {
+        confirmed.set(key, isDeep || values.has(value));
+      }
+      // The value itself can contain dots: `errors.${code}` with `'usage.invalid'`.
+      const unconfirmed = new Map<string, string>();
+      if (!isDeep) {
+        for (const [key, value] of index.resolvePattern(parts, true)) {
+          if (confirmed.has(key)) continue;
+          if (values.has(value)) confirmed.set(key, true);
+          else unconfirmed.set(key, value);
+        }
+      }
+      if (confirmed.size === 0 && unconfirmed.size === 0) continue;
       dynamicHits.push({
         ...describe(offset),
         slot,
         needsTrust,
+        isHint,
         staticLength: parts.join('').length,
-        hasNamespace: /^[\w$-]{2,}[.|:]/.test(parts[0] ?? ''),
+        hasNamespace: /^[\w$-]{2,}\./.test(parts[0] ?? ''),
+        isPrecise: parts.length > 2 || /\..*\./.test(parts[0] ?? '') || /\w/.test(parts[1] ?? ''),
         matches: confirmed,
+        unconfirmed,
       });
+    }
+    addValues(content, values);
+  }
+
+  function addValues(content: string, values = collectValues(content)): void {
+    for (const value of values) {
+      if (index.isKeyPart(value)) projectValues.add(value);
     }
   }
 
   await Promise.all(Array.from({ length: READ_CONCURRENCY }, () => worker()));
+  for (const { keys, slot } of aliasMentions) {
+    if (statistics.getTrust(slot) !== 'trusted') continue;
+    for (const key of keys) mentionedKeys.add(key);
+  }
+  return { statistics, hits, mentionedKeys, dynamicHits, usedScopes, helpers, projectValues };
+}
 
-  const assembled = collectAssembledKeys(dynamicHits, mentionedKeys, statistics);
+export async function searchCodeContext(
+  options: SearchOptions,
+): Promise<Map<string, KeySearchResult>> {
+  const knownKeys = new Set([...(options.knownKeys ?? []), ...options.keys]);
+  const wanted = new Set(options.keys);
+  const files = await listFiles(options);
+
+  // The first pass learns how the project writes its keys. Only then the second one knows what
+  // to look for. Projects that write keys like the catalog need no second pass.
+  let completed = 0;
+  const onFile = () => {
+    completed++;
+    options.onFile?.(Math.floor(completed / 2), files.length);
+  };
+  const scan = (spellings: Spellings | undefined, helpers?: HelperScopes) =>
+    scanFiles(files, new KeyIndex(knownKeys, spellings), knownKeys.size, wanted, helpers, onFile);
+  let result = await scan(undefined);
+  const spellings = learnSpellings(
+    new Map([...knownKeys].map((key) => [key, options.sourceTexts?.get(key)])),
+    result.statistics,
+    result.usedScopes,
+    result.mentionedKeys,
+  );
+  if (spellings.omittedPrefixes.length > 0 || spellings.texts || result.helpers.size > 0) {
+    result = await scan(spellings, result.helpers);
+  }
+  const { statistics, hits } = result;
+  options.onFile?.(files.length, files.length);
+
+  const assembled = collectAssembledKeys(result);
   const results = new Map<string, KeySearchResult>();
   for (const key of wanted) {
     const keyHits = hits.get(key) ?? [];
@@ -322,13 +443,22 @@ export async function searchCodeContext(
     const usable = rated.filter(
       ({ hit }) => hit.file.isSearched && !hit.file.isTest && !hit.inComment,
     );
-    if (usable.length > 0) {
+    const assembledHits = assembled.get(key) ?? [];
+    // A similar text somewhere says less than code that builds exactly this key.
+    const isCertain = usable.some(({ hit }) => !hit.isAlias || hit.isClear);
+    const best = Math.max(0, ...usable.map(({ rating }) => rating));
+    const preferAssembled = assembledHits.some(
+      ({ hit }) => !hit.isHint && (!isCertain || (best <= 30 && hit.staticLength > key.length / 2)),
+    );
+    if (usable.length > 0 && !preferAssembled) {
       results.set(key, { usages: rankUsages(usable), isDynamic: false });
       continue;
     }
-    const assembledHits = assembled.get(key);
-    if (assembledHits) {
-      results.set(key, { usages: rankUsages(assembledHits), isDynamic: true });
+    if (assembledHits.length > 0) {
+      results.set(key, {
+        usages: rankUsages(assembledHits.filter(({ hit }) => usable.length === 0 || !hit.isHint)),
+        isDynamic: true,
+      });
       continue;
     }
     const inOtherExtension = rated.find(
