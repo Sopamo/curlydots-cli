@@ -441,7 +441,9 @@ export function collectReferences(
   if (!isStrict) return { references, dynamic, usedScopes, helpers };
   return {
     references: references.flatMap((reference) => requireWrittenKey(reference, content)),
-    dynamic: dynamic.map((reference) => ({ ...reference, needsTrust: true })),
+    dynamic: dynamic
+      .filter(({ slot }) => isKnownSlot(slot))
+      .map((reference) => ({ ...reference, needsTrust: true })),
     usedScopes,
     helpers,
   };
@@ -465,6 +467,8 @@ function isWritten(key: string, content: string, offset: number): boolean {
 /**
  * Settings are full of names that look like keys, often next to passwords. However a name was
  * found there, it only counts outside of a translation call when it is the key, letter by letter.
+ * What the project does elsewhere proves nothing here: a menu with `name: 'menu.open'` does not
+ * turn the `name` of a metric into a key.
  */
 function requireWrittenKey(reference: Reference, content: string): Reference[] {
   const { keys, offset } = reference;
@@ -472,7 +476,9 @@ function requireWrittenKey(reference: Reference, content: string): Reference[] {
   const others = keys.filter((key) => !written.includes(key));
   return [
     ...(written.length > 0 ? [{ ...reference, keys: written }] : []),
-    ...(others.length > 0 ? [{ ...reference, keys: others, scoped: false, isLoose: true }] : []),
+    ...(others.length > 0 && isKnownSlot(reference.slot)
+      ? [{ ...reference, keys: others, scoped: false, isLoose: true }]
+      : []),
   ];
 }
 

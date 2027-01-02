@@ -633,6 +633,24 @@ describe('files', () => {
     expect(get('users.count_other').usages).toHaveLength(0);
   });
 
+  it('does not transfer what it learned from other files to settings', async () => {
+    const names = ['home', 'team', 'bills', 'help', 'about', 'search'];
+    const list = (write: (name: string) => string) => names.map(write).join('\n');
+    const code = `const x = 'user';\nexport const metrics = { name: 'users.count', scope: \`\${x}:read\` };
+      check('users.count'); check('user:read'); check('user.' + id); scope: 'user.' + id;`;
+    const { usages } = await search(
+      {
+        'src/navigation.ts': list((name) => `{ name: 'nav.${name}', scope: 'nav.${name}' },`),
+        'src/calls.ts': list((name) => `check('nav.${name}');`),
+        'config/production/metrics.ts': code,
+      },
+      ['user.read', 'users.count_other'],
+      { knownKeys: names.map((name) => `nav.${name}`) },
+    );
+    expect(usages('user.read')).toEqual([]);
+    expect(usages('users.count_other')).toEqual([]);
+  });
+
   it('finds keys of a menu in the settings', async () => {
     const { usages } = await search(
       {
