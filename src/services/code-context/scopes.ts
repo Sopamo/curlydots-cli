@@ -4,6 +4,8 @@ import type { KeyIndex } from './key-index';
 
 export interface Scope {
   offset: number;
+  /** End of the block with the declaration, when it is known. */
+  end?: number;
   prefixes: string[];
   /** Set when it takes more to prove that the scope is about translations. */
   helper?: string;
@@ -17,7 +19,22 @@ export type HelperScopes = Map<string, Set<string>>;
 
 const SCOPE_FACTORY = /trans|i18n|intl|locale|lang|scoped|fixedt|^t$|^get[A-Z]?t$/i;
 const SCOPE_DECLARATION =
-  /(\{[^{}]{1,200}\}|\[[^[\]]{1,80}\]|(?<![\w$])[\w$]+)\s*=\s*(?:await\s+)?([\w$.]+)\s*(?:<[^<>()]*>)?\(([^()]{1,300})\)/g;
+  /(\{[^{}]{1,200}\}|\[[^[\]]{1,80}\]|(?<![\w$])[\w$]+)\s*=\s*(?:await\s+)?([\w$.]+)\s*(?:<[^<>()]*>)?\(([^()]{0,300})\)/g;
+const BLOCK_LANGUAGE = /\.[cm]?[jt]sx?$/i;
+
+/**
+ * End of the block that a declaration belongs to: the next closing bracket with less indentation.
+ * Unlike counting brackets, this is not misled by brackets in texts and regular expressions.
+ */
+function findBlockEnd(content: string, offset: number, relativePath: string): number | undefined {
+  if (!BLOCK_LANGUAGE.test(relativePath)) return undefined;
+  const lineStart = content.lastIndexOf('\n', offset - 1) + 1;
+  const indentation = /^[ \t]*/.exec(content.slice(lineStart, offset))?.[0].length ?? 0;
+  if (indentation === 0) return undefined;
+  const closing = new RegExp(`\\n[ \\t]{0,${indentation - 1}}[)}\\]]`, 'g');
+  closing.lastIndex = offset;
+  return closing.exec(content)?.index;
+}
 
 function addScope(scopes: Scopes, name: string, scope: Scope): void {
   const list = scopes.get(name);
@@ -36,7 +53,7 @@ function findScopeNamespaces(literal: string, index: KeyIndex): string[] {
  * Finds translation functions bound to a key prefix:
  * `const t = useTranslations('members')`, `const { t } = useTranslation('ns', { keyPrefix: 'a' })`.
  */
-export function findScopes(content: string, index: KeyIndex): Scopes {
+export function findScopes(content: string, relativePath: string, index: KeyIndex): Scopes {
   const scopes: Scopes = new Map();
   for (const match of content.matchAll(SCOPE_DECLARATION)) {
     const [, target = '', factory = '', args = ''] = match;
@@ -57,11 +74,13 @@ export function findScopes(content: string, index: KeyIndex): Scopes {
           .split(',')
           .map((part) => part.split(':').at(-1)?.split('=')[0]?.trim() ?? '')
       : [target];
+    const end = findBlockEnd(content, match.index, relativePath);
     for (const name of names) {
       if (!/^[\w$]+$/.test(name)) continue;
       // Also keep declarations without prefix: they end the previous scope.
       addScope(scopes, name, {
         offset: match.index,
+        end,
         prefixes,
         ...(isTranslation ? {} : { helper: `${factoryName}()` }),
       });
@@ -70,20 +89,37 @@ export function findScopes(content: string, index: KeyIndex): Scopes {
   return scopes;
 }
 
+export interface ActiveScope extends Scope {
+  /** The block of the declaration is over, but functions often get `t` as an argument. */
+  isOver: boolean;
+}
+
 /** The scope that applies to a name at a position. */
-export function findPrefixes(scopes: Scopes, name: string, offset: number): Scope | undefined {
-  let result: Scope | undefined;
+export function findScope(scopes: Scopes, name: string, offset: number): ActiveScope | undefined {
+  let current: Scope | undefined;
+  let over: Scope | undefined;
   for (const scope of scopes.get(name) ?? []) {
     if (scope.offset > offset) break;
-    result = scope;
+    if (scope.end === undefined || offset < scope.end) current = scope;
+    else over = scope;
   }
-  return result;
+  if (current) return { ...current, isOver: false };
+  return over && { ...over, isOver: true };
 }
 
 const FUNCTION_HEADER =
   /(export\s+(?:default\s+)?(?:async\s+)?)?(?:function|const|let|var|func|def|fn|fun)\s+([\w$]+)\s*(?:=[^;(]{0,60})?(?:\((?=\s*\())?(?:<[^<>]*>)?\(([^()]{0,300})\)/g;
 const ADDED_PREFIX =
   /`([\w$.-]*)(?:\$\{([A-Za-z_]\w*)\}([\w$-]*\.))?\$\{(\w+)\}`|(['"])([\w$-]+(?:\.[\w$-]+)*\.)\5\s*\+\s*(\w+)\b/g;
+
+/** Other files can have a function with the same name that does something else. */
+function isImported(content: string, name: string): boolean {
+  if (!content.includes(name)) return false;
+  const word = `(?<![\\w$])${name.replaceAll('$', '\\$')}(?![\\w$])`;
+  return new RegExp(
+    `\\bimport\\s[^;'"]{0,2000}?${word}[^;'"]{0,2000}?\\bfrom\\b|\\{[^{}]{0,500}?${word}[^{}]{0,500}\\}\\s*=\\s*(?:await\\s+import|require)\\b`,
+  ).test(content);
+}
 
 /**
  * Finds functions that add the start of a key: `const say = (key) => t(`alerts.${key}`)`.
@@ -121,7 +157,7 @@ export function collectHelperScopes(
     }
   }
   for (const [name, prefixes] of [...local, ...(projectHelpers ?? [])]) {
-    if (scopes.has(name) || (!local.has(name) && !content.includes(name))) continue;
+    if (scopes.has(name) || (!local.has(name) && !isImported(content, name))) continue;
     addScope(scopes, name, { offset: 0, prefixes: [...prefixes] });
   }
   return helpers;

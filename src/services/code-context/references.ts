@@ -1,12 +1,12 @@
 /** Collects every place in a file that may refer to a translation key. */
 
-import { findRange, type Range } from './comments';
+import { findRange, maskRanges, type Range } from './comments';
 import { getKeyStrength, type KeyIndex, type KeyStrength } from './key-index';
 import { createKeyResolver, type KeyResolver } from './resolver';
 import {
   collectHelperScopes,
   collectMemberScopes,
-  findPrefixes,
+  findScope,
   findScopes,
   type HelperScopes,
   type Scopes,
@@ -57,6 +57,10 @@ const MARKUP =
 const SCRIPT = /\.(?:[cm]?[jt]sx?|dart|py|go|rs|java|kt|swift|cs|rb)$/i;
 /** Data without functions and variables, and often large. */
 const DATA = /\.(?:json5?|jsonc|ya?ml)$/i;
+/** Only backticks interpolate, and only `${…}`. */
+const ECMASCRIPT = /\.[cm]?[jt]sx?$/i;
+/** `"Hello $name"` */
+const DOLLAR_NAMES = /\.(?:php|phtml|kts?|scala|groovy|gradle|dart|sh|bash|zsh|ps1|psm1|p[lm])$/i;
 const XML = /\.(?:xml|ui|xaml|axaml|html?|xhtml|plist|blp)$/i;
 
 function findConstant(content: string, name: string): string | undefined {
@@ -122,9 +126,13 @@ function splitInterpolation(
     const parts = text.split(/\\\((?:[^()]|\([^()]*\))*\)/);
     return parts.length > 1 ? parts : null;
   }
-  const pattern =
-    /\$\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}|#\{[^{}]*\}|\{\$[^{}]*\}|\$[A-Za-z_]\w*/g;
-  const parts = text.split(pattern);
+  const parts = text.split(
+    ECMASCRIPT.test(relativePath)
+      ? /\$\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}/
+      : DOLLAR_NAMES.test(relativePath)
+        ? /\$\{[^{}]*\}|\{\$[^{}]*\}|\$[A-Za-z_]\w*/
+        : /\$\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}|#\{[^{}]*\}|\{\$[^{}]*\}/,
+  );
   if (parts.length > 1) return parts;
   // Python, C# and the format macros of Rust
   const hasBraces =
@@ -182,10 +190,12 @@ export function collectReferences(
   const references: Reference[] = [];
   const dynamic: DynamicReference[] = [];
   const isData = DATA.test(relativePath);
-  const scopes: Scopes = isData ? new Map() : findScopes(content, index);
+  // Code that is commented out declares nothing.
+  const code = isData ? content : maskRanges(content, comments);
+  const scopes: Scopes = isData ? new Map() : findScopes(code, relativePath, index);
   const helpers: HelperScopes = isData
     ? new Map()
-    : collectHelperScopes(content, index, scopes, projectHelpers);
+    : collectHelperScopes(code, index, scopes, projectHelpers);
   const usedScopes = new Set<string>();
   const resolver = createKeyResolver(content, relativePath, index);
 
@@ -205,6 +215,28 @@ export function collectReferences(
       isAlias,
       isText: /\s\S/.test(text),
     });
+  };
+
+  /** A namespace from the surrounding code wins over keys that start like the text. */
+  const addAssembled = (parts: string[], open: number, close: number, slot: Slot): void => {
+    const [first = '', ...rest] = parts;
+    const scope = slot.root ? findScope(scopes, slot.root, open) : undefined;
+    const isScopeUsed = scope && !(scope.isOver && index.matchesPattern(parts));
+    const helper = isScopeUsed ? scope.helper : undefined;
+    const scoped = [
+      ...resolver.findNamespaceOption(close).map((prefix) => ({ prefix, slot })),
+      ...(isScopeUsed ? scope.prefixes : []).map((prefix) => ({
+        prefix,
+        // `file = join('docs', name)` and then `file.startsWith(`${directory}/`)`
+        ...(helper
+          ? { slot: { kind: 'scope', name: helper } as Slot, needsTrust: true }
+          : { slot }),
+      })),
+    ]
+      .map(({ prefix, ...details }) => ({ parts: [`${prefix}.${first}`, ...rest], ...details }))
+      .filter((candidate) => index.matchesPattern(candidate.parts));
+    for (const candidate of scoped) dynamic.push({ offset: open, ...candidate });
+    if (scoped.length === 0 && first !== '') dynamic.push({ parts, offset: open, slot });
   };
 
   const closingQuotes = new Set<number>();
@@ -233,7 +265,10 @@ export function collectReferences(
 
     const raw = content.slice(open + 1, close);
     const interpolated =
-      quote === "'" && SCRIPT.test(relativePath) && !/\.(?:dart|py)$/.test(relativePath)
+      quote !== '`' &&
+      (ECMASCRIPT.test(relativePath) ||
+        (quote === "'" && SCRIPT.test(relativePath) && !/\.(?:dart|py)$/.test(relativePath)) ||
+        index.resolve(unescapeLiteral(raw)).length > 0)
         ? null
         : splitInterpolation(raw, previous, relativePath);
     if (interpolated) {
@@ -257,20 +292,8 @@ export function collectReferences(
           continue;
         }
       }
-      const [first = ''] = interpolated;
       const slot = describeSlot(content, open, close);
-      const prefixes = [
-        ...resolver.findNamespaceOption(close),
-        ...(slot.root ? (findPrefixes(scopes, slot.root, open)?.prefixes ?? []) : []),
-      ];
-      for (const prefix of prefixes) {
-        dynamic.push({
-          parts: [`${prefix}.${first}`, ...interpolated.slice(1)],
-          offset: open,
-          slot,
-        });
-      }
-      if (first !== '') dynamic.push({ parts: interpolated, offset: open, slot });
+      addAssembled(interpolated, open, close, slot);
       continue;
     }
 
@@ -294,7 +317,7 @@ export function collectReferences(
       }
     }
     if (slot.concatenated) {
-      dynamic.push({ parts: readConcatenation(content, text, close), offset: open, slot });
+      addAssembled(readConcatenation(content, text, close), open, close, slot);
       continue;
     }
 
@@ -303,8 +326,9 @@ export function collectReferences(
       const root = findSelectorRoot(content, open - 2);
       if (root) slot = { ...slot, root };
     }
-    const scope = slot.root ? findPrefixes(scopes, slot.root, open) : undefined;
-    for (const prefix of [...resolver.findNamespaceOption(close), ...(scope?.prefixes ?? [])]) {
+    const scope = slot.root ? findScope(scopes, slot.root, open) : undefined;
+    const scopePrefixes = scope && !(scope.isOver && keys.length > 0) ? scope.prefixes : [];
+    for (const prefix of [...resolver.findNamespaceOption(close), ...scopePrefixes]) {
       const nested = index.resolve(`${prefix}.${text}`);
       if (nested.length > 0) {
         keys = nested;
@@ -350,7 +374,18 @@ export function collectReferences(
   }
 
   if (!isData) {
-    collectMembers(content, index, scopes, resolver, observe, add, dynamic, usedScopes);
+    const memberScopes = collectMemberScopes(code, index);
+    collectMembers(
+      content,
+      index,
+      scopes,
+      memberScopes,
+      resolver,
+      observe,
+      add,
+      dynamic,
+      usedScopes,
+    );
   }
   if (!SCRIPT.test(relativePath) || MARKUP.test(relativePath)) {
     collectPlaceholders(content, relativePath, index, observe, add);
@@ -374,7 +409,7 @@ type AddReference = (
 ) => void;
 
 const MEMBER_CHAIN =
-  /(?<![\w$'"-]|(?<!\.\.)\/|\.)[A-Za-z_$][\w$]*(?:\([\w$.]*\))?(?:(?:\n\s*)?[!?]?\.[A-Za-z_$][\w$]*(?:\([\w$.]*\)(?=[!?]?\.))?)+/g;
+  /(?<![\w$'"-]|(?<!\.\.)\/|\.)[A-Za-z_$][\w$]*(?:\([\w$.]*\))?(?:(?:\n\s*)?[!?]?\.[A-Za-z_$][\w$]*(?:\([\w$.]*\)(?=[!?]?\.))?){1,15}/g;
 
 /** `a.b.c`, also as argument inside of another chain: `text(R.string.size).format(x)`. */
 function* findMemberChains(content: string): Generator<{ chain: string; offset: number }> {
@@ -391,13 +426,13 @@ function collectMembers(
   content: string,
   index: KeyIndex,
   scopes: Scopes,
+  memberScopes: Scopes,
   resolver: KeyResolver,
   observe: SlotObserver,
   add: AddReference,
   dynamic: DynamicReference[],
   usedScopes: Set<string>,
 ): void {
-  const memberScopes = collectMemberScopes(content, index);
   for (const { chain, offset } of findMemberChains(content)) {
     const names = chain.replace(/\n\s*/g, '').split(/[!?]?\.(?![^()]*\))/);
     const end = offset + chain.length;
@@ -407,7 +442,7 @@ function collectMembers(
     if (suffix) names.push(suffix);
 
     // `const copy = t.assistant.thread` and then `copy.title`
-    const scope = findPrefixes(memberScopes, names[0] ?? '', offset);
+    const scope = findScope(memberScopes, names[0] ?? '', offset);
     for (const prefix of scope?.prefixes ?? []) {
       const path = names.slice(1);
       const slot: Slot = { kind: 'scope', name: scope?.helper ?? '' };
@@ -442,7 +477,7 @@ function collectMembers(
         const root = findSelectorRoot(content, offset);
         const prefixes = [
           ...resolver.findNamespaceOption(end),
-          ...(root ? (findPrefixes(scopes, root, offset)?.prefixes ?? []) : []),
+          ...(root ? (findScope(scopes, root, offset)?.prefixes ?? []) : []),
         ];
         for (const prefix of prefixes) {
           keys = index.resolveMember(`${prefix}.${path.join('.')}`);
@@ -517,6 +552,11 @@ const TEXT_BLOCK = /\{\{#(tr|t|trans|translate|i18n)\}\}([\s\S]{1,3000}?)\{\{\/\
 const TEXT_TAG =
   /<(Trans|Translate|Translation|T|FormattedMessage)(?:\s[^<>]*)?>([\s\S]{1,2000}?)<\/\1>/g;
 
+function findTextStart(element: string, tagEnd: string): number {
+  const start = element.indexOf(tagEnd) + tagEnd.length;
+  return start + element.slice(start).search(/\S/);
+}
+
 /** Source text used as key: `<label class="translate">Show date</label>`. */
 function collectMarkupText(
   content: string,
@@ -532,7 +572,8 @@ function collectMarkupText(
     const { keys, isAlias } = resolver.resolveText(text);
     const slot: Slot = { kind: 'text', name: `{{#${tag}}}` };
     observe(slot, text, keys.length > 0);
-    if (keys.length > 0) add(keys, text, match.index + whole.indexOf('}}') + 2, slot, { isAlias });
+    if (keys.length > 0)
+      add(keys, text, match.index + findTextStart(whole, '}}'), slot, { isAlias });
   }
 
   for (const match of content.matchAll(TEXT_TAG)) {
@@ -541,7 +582,8 @@ function collectMarkupText(
     const { keys, isAlias } = resolver.resolveText(text);
     const slot: Slot = { kind: 'text', name: `<${tag}` };
     observe(slot, text, keys.length > 0);
-    if (keys.length > 0) add(keys, text, match.index + whole.indexOf('>') + 1, slot, { isAlias });
+    if (keys.length > 0)
+      add(keys, text, match.index + findTextStart(whole, '>'), slot, { isAlias });
   }
 
   for (const match of content.matchAll(
@@ -579,13 +621,14 @@ function collectShellWords(
   observe: SlotObserver,
   add: AddReference,
 ): void {
-  for (const match of content.matchAll(/(?<=[\w-][ \t]+)[\w-]+(?:\.[\w-]+)+(?=[\s)"';|]|$)/gm)) {
+  for (const match of content.matchAll(/(?<=[ \t])[\w-]+(?:\.[\w-]+)+(?=[\s)"';|]|$)/gm)) {
     const text = match[0];
     const command = /([\w-]+)[ \t]+$/.exec(
       content.slice(Math.max(0, match.index - 60), match.index),
     );
+    if (!command) continue;
     const { keys, isAlias } = resolver.resolveText(text);
-    const slot: Slot = { kind: 'call', name: command?.[1] ?? '' };
+    const slot: Slot = { kind: 'call', name: command[1] ?? '' };
     observe(slot, text, keys.length > 0);
     if (keys.length > 0) add(keys, text, match.index, slot, { isAlias });
   }

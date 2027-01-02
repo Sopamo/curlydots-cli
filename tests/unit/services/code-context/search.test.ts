@@ -1,6 +1,6 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: the searched code contains templates
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import {
@@ -20,13 +20,19 @@ afterEach(async () => {
 type Options = Partial<Omit<SearchOptions, 'keys' | 'searchDir'>>;
 
 /** Searches a project with the given files; usages come back as `path:line` (1-indexed). */
-async function search(files: Record<string, string>, keys: string[], options: Options = {}) {
+async function search(
+  files: Record<string, string>,
+  keys: string[],
+  options: Options = {},
+  prepare?: (directory: string) => Promise<void>,
+) {
   const directory = await mkdtemp(join(tmpdir(), 'code-context-'));
   directories.push(directory);
   for (const [path, content] of Object.entries(files)) {
     await mkdir(dirname(join(directory, path)), { recursive: true });
     await writeFile(join(directory, path), content);
   }
+  await prepare?.(directory);
   const results = await searchCodeContext({
     keys,
     searchDir: directory,
@@ -167,6 +173,76 @@ describe('helpers and variables for a part of the catalog', () => {
   });
 });
 
+describe('scopes end', () => {
+  const keys = ['shop.title', 'bank.title', 'title'];
+
+  it('ignores declarations that are commented out', async () => {
+    const code =
+      "const t = useTranslations('shop');\n// const t = useTranslations('bank');\nt('title');";
+    const { get, usages } = await search({ 'a.ts': code }, keys);
+    expect(usages('shop.title')).toEqual(['a.ts:3']);
+    expect(get('bank.title').usages).toHaveLength(0);
+  });
+
+  it('with a declaration without namespace', async () => {
+    const code = [
+      'function A() {',
+      "  const t = useTranslations('shop');",
+      "  return t('title');",
+      '}',
+      'function B() {',
+      '  const t = useTranslations();',
+      "  return t('title');",
+      '}',
+    ].join('\n');
+    const { usages } = await search({ 'a.ts': code }, keys);
+    expect(usages('shop.title')).toEqual(['a.ts:3']);
+    expect(usages('title')).toEqual(['a.ts:7']);
+  });
+
+  it('with the block of the declaration', async () => {
+    const code = [
+      'function A() {',
+      "  const t = useTranslations('shop');",
+      "  return t('title');",
+      '}',
+      "const B = () => t('title');",
+    ].join('\n');
+    const { usages } = await search({ 'a.ts': code }, keys);
+    expect(usages('shop.title')).toEqual(['a.ts:3']);
+    expect(usages('title')).toEqual(['a.ts:5']);
+  });
+
+  it('a helper does not change functions with the same name elsewhere', async () => {
+    const { usages } = await search(
+      {
+        'say.ts': "export function say(key) { return t(`alerts.${key}`); }\nsay('saved');",
+        'b.ts': "function say(x) { console.log(x); }\nsay('saved');\nsay('failed');",
+      },
+      ['alerts.saved', 'alerts.failed'],
+    );
+    expect(usages('alerts.saved')).toEqual(['say.ts:2']);
+    expect(usages('alerts.failed')).toEqual(['say.ts:1']);
+  });
+
+  it('the namespace wins for keys assembled at runtime', async () => {
+    for (const call of ['t(`errors.${code}`)', "t('errors.' + code)"]) {
+      const { get } = await search({ 'a.ts': `const t = useTranslations('shop');\n${call};` }, [
+        'shop.errors.failed',
+        'errors.failed',
+      ]);
+      expect(get('shop.errors.failed').usages).toHaveLength(1);
+      expect(get('errors.failed').usages).toHaveLength(0);
+    }
+  });
+});
+
+it('does not take paths for namespaces', async () => {
+  const code = "const file = join('docs', name);\nfile.startsWith(`${directory}${separator}`);";
+  const { get } = await search({ 'a.ts': code }, ['docs.title', 'docs.intro']);
+  expect(get('docs.title').usages).toHaveLength(0);
+});
+
 describe('spellings learned from the project', () => {
   const actions = ['open.file', 'close.file', 'save.file', 'print.page', 'undo.step'];
   const calls = actions.map((action) => `t('${action}');`).join('\n');
@@ -305,6 +381,55 @@ describe('keys assembled at runtime', () => {
   });
 });
 
+describe('unusual input', () => {
+  it('stays fast with many values in a row', async () => {
+    const keys = Array.from({ length: 50 }, (_, i) => `errors.${'a'.repeat(35)}${i}`);
+    const start = performance.now();
+    const { get } = await search({ 'a.ts': `t(\`errors.${'${x}'.repeat(11)}zzz\`)` }, keys);
+    expect(get(keys[0] ?? '').usages).toHaveLength(0);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it('stays fast with long names and chains', async () => {
+    const start = performance.now();
+    const long = ['a', 'a.', 'a-', ' ', '(', '{', '${', '<a '].map((part) =>
+      part.repeat(50_000 / part.length),
+    );
+    const files = Object.fromEntries(
+      long.flatMap((text, i) =>
+        ['ts', 'html', 'sh'].map((extension) => [
+          `${i}.${extension}`,
+          `t('menu.open')\n${text}\n${'\n'.repeat(200)}`,
+        ]),
+      ),
+    );
+    await search(files, ['menu.open']);
+    expect(performance.now() - start).toBeLessThan(5000);
+  });
+
+  it('does not read a dollar sign in a plain string as a value', async () => {
+    const { get, usages } = await search({ 'a.ts': 't("price.$USD")' }, [
+      'price.$USD',
+      'price.tax',
+    ]);
+    expect(usages('price.$USD')).toEqual(['a.ts:1']);
+    expect(get('price.tax').usages).toHaveLength(0);
+  });
+
+  it('reports the line of the text in markup', async () => {
+    const { usages } = await search({ 'a.tsx': '<Trans>\r\n  Save all files\r\n</Trans>' }, [
+      'Save all files',
+    ]);
+    expect(usages('Save all files')).toEqual(['a.tsx:2']);
+  });
+
+  it('accepts names of object properties as keys', async () => {
+    const keys = ['constructor', '__proto__', 'toString.valueOf'];
+    const { usages } = await search({ 'a.ts': keys.map((key) => `t('${key}');`).join('\n') }, keys);
+    expect(keys.map((key) => usages(key))).toEqual([['a.ts:1'], ['a.ts:2'], ['a.ts:3']]);
+  });
+});
+
 describe('generated accessors', () => {
   const names = Array.from({ length: 24 }, (_, i) => `text_number_${i}`);
 
@@ -372,6 +497,60 @@ describe('false matches', () => {
 });
 
 describe('files', () => {
+  it('never reads files with secrets or links', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'outside-'));
+    directories.push(outside);
+    await writeFile(join(outside, 'secret.ts'), "t('menu.open')");
+    const line = "t('menu.open')";
+    const files = {
+      '.env': line,
+      '.env.local': line,
+      'config/prod.env': line,
+      'config/secrets.yml': line,
+      'deploy/server.pem': line,
+      'a.ts': "import './link';",
+    };
+    for (const extensions of [[], ['.ts', '.env', '.yml', '.pem']]) {
+      const { get } = await search(files, ['menu.open'], { extensions }, async (directory) => {
+        await symlink(join(outside, 'secret.ts'), join(directory, 'link.ts'));
+      });
+      expect(get('menu.open').usages).toHaveLength(0);
+    }
+  });
+
+  it('reads code whose name sounds like a secret', async () => {
+    const { usages } = await search({ 'pages/secrets.tsx': "t('menu.open')" }, ['menu.open']);
+    expect(usages('menu.open')).toEqual(['pages/secrets.tsx:1']);
+  });
+
+  it('returns the same usages every time', async () => {
+    const files = Object.fromEntries(
+      Array.from({ length: 40 }, (_, i) => [`${String(i).padStart(2, '0')}.ts`, "t('menu.open')"]),
+    );
+    const { usages } = await search(files, ['menu.open']);
+    expect(usages('menu.open')).toEqual(
+      Object.keys(files)
+        .sort()
+        .map((name) => `${name}:1`),
+    );
+  });
+
+  it('understands all glob patterns for translation directories', async () => {
+    const { get } = await search(
+      { 'apps/web/texts/en.ts': "export default { title: 'menu.open' }" },
+      ['menu.open'],
+      { translationsDirs: ['apps/*/{texts,copy}'] },
+    );
+    expect(get('menu.open').missing?.reason).toBe('not-found');
+  });
+
+  it('ignores generated code also with --extensions', async () => {
+    const { get } = await search({ 'a.generated.ts': "t('menu.open')" }, ['menu.open'], {
+      extensions: ['.ts'],
+    });
+    expect(get('menu.open').usages).toHaveLength(0);
+  });
+
   it('ignores tests and comments, and says so', async () => {
     const { get } = await search(
       {

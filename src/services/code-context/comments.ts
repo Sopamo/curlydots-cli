@@ -5,17 +5,32 @@ const NO_SLASH_COMMENTS = new Set(['.py', '.rb', '.yaml', '.yml', '.html', '.htm
 
 /** Comments mention keys without showing how the text is used. */
 export function findCommentRanges(content: string, extension: string): Range[] {
-  const sources = ['<!--[\\s\\S]*?-->', '\\{\\{--[\\s\\S]*?--\\}\\}'];
+  const sources: string[] = [];
+  // Without an end, every start would be followed to the end of the file.
+  if (content.includes('-->')) sources.push('<!--[\\s\\S]*?-->');
+  if (content.includes('--}}')) sources.push('\\{\\{--[\\s\\S]*?--\\}\\}');
   if (!NO_SLASH_COMMENTS.has(extension)) {
     // Requires a boundary in front, so that globs and URLs in strings are not comments.
     sources.push('(?<![^\\s{}();,])/\\*[\\s\\S]*?\\*/', '(?<![^\\s{}();,])//[^\\n]*');
   }
   if (HASH_COMMENTS.has(extension)) sources.push('(?<=^[ \\t]*|\\s)#(?![{\\[])[^\\n]*');
   const ranges: Range[] = [];
+  if (sources.length === 0) return ranges;
   for (const match of content.matchAll(new RegExp(sources.join('|'), 'gm'))) {
     ranges.push([match.index, match.index + match[0].length]);
   }
   return ranges;
+}
+
+/** Replaces the comments with spaces, so that offsets stay the same. */
+export function maskRanges(content: string, ranges: Range[]): string {
+  let result = '';
+  let end = 0;
+  for (const [start, next] of ranges) {
+    result += content.slice(end, start) + content.slice(start, next).replace(/[^\n]/g, ' ');
+    end = next;
+  }
+  return result + content.slice(end);
 }
 
 export function isInRanges(ranges: Range[], offset: number): boolean {

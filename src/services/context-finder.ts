@@ -169,7 +169,7 @@ export async function findContextForKeys(
     searchDir,
     extensions,
     translationsDirs,
-    onFile: (current, fileCount) => reportProgress((current / fileCount) * 0.95),
+    onFile: (current, fileCount) => reportProgress((current / Math.max(1, fileCount)) * 0.95),
   });
   const contexts = await extractContexts(searchResults);
   reportProgress(1);

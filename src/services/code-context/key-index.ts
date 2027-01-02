@@ -258,6 +258,10 @@ export class KeyIndex {
     return matches;
   }
 
+  matchesPattern(parts: string[]): boolean {
+    return this.resolvePattern(parts).size > 0 || this.resolvePattern(parts, true).size > 0;
+  }
+
   /**
    * Resolves a key that is assembled at runtime, given its static parts:
    * `errors.${code}.title` -> ['errors.', '.title'].
@@ -280,21 +284,46 @@ export class KeyIndex {
       if (candidates.length === 0) continue;
       const rest = parts
         .slice(1)
-        .map((part) => part.replace(/[|:]/g, '.').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-      const pattern = new RegExp(`^${['', ...rest].join(isDeep ? '(.+)' : '([^.]+)')}$`);
+        .map((part) => part.replace(/[|:]/g, '.'))
+        // Two values in a row are one gap.
+        .filter((part, position, all) => part !== '' || position === all.length - 1);
       const needsBoundary = /[a-z\d]$/.test(prefix);
       const matches = new Map<string, string>();
       for (const key of candidates) {
         const dynamic = key.slice(prefix.length);
         // `event` + type is `eventMoving`, but not `events`.
         if (needsBoundary && /^[a-z]/.test(dynamic)) continue;
-        const match = pattern.exec(dynamic) ?? pattern.exec(dynamic.replace(PLURAL_SUFFIX, ''));
-        if (match) matches.set(key, match[1] ?? '');
+        const value =
+          matchGaps(dynamic, rest, isDeep) ??
+          matchGaps(dynamic.replace(PLURAL_SUFFIX, ''), rest, isDeep);
+        if (value !== undefined) matches.set(key, value);
       }
       if (matches.size > 0) return matches;
     }
     return new Map();
   }
+}
+
+/**
+ * Matches a text that starts with a gap against the static parts behind the gaps.
+ * Going backwards makes the first gap as long as possible and needs no second try.
+ * @param isDeep - Gaps can contain dots
+ * @returns The text in the first gap
+ */
+function matchGaps(text: string, parts: string[], isDeep: boolean): string | undefined {
+  if (parts.length === 0) return text === '' ? '' : undefined;
+  let end = text.length;
+  for (let position = parts.length - 1; position >= 0; position--) {
+    const part = parts[position] ?? '';
+    const isLast = position === parts.length - 1;
+    const start = isLast ? end - part.length : text.lastIndexOf(part, end - 1 - part.length);
+    // Every gap has at least one character.
+    if (start < 1 || (isLast && !text.endsWith(part))) return undefined;
+    if (!isLast && !isDeep && text.slice(start + part.length, end).includes('.')) return undefined;
+    end = start;
+  }
+  const value = text.slice(0, end);
+  return value === '' || (!isDeep && value.includes('.')) ? undefined : value;
 }
 
 /** A prefix like `a` or `x-` would match unrelated keys, `errors.` or `sort_by_` would not. */

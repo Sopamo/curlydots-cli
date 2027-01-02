@@ -6,12 +6,15 @@
  * happens after all files were read.
  */
 
+import { lstat } from 'node:fs/promises';
 import { listFilesRespectingGitIgnore } from '../../utils/git-aware-files';
 import { findCommentRanges, isInRanges } from './comments';
 import {
   createCatalogMatcher,
   getExtension,
+  isGeneratedFile,
   isNoiseFile,
+  isSensitiveFile,
   isSourceFile,
   isTestFile,
 } from './file-kinds';
@@ -107,18 +110,20 @@ interface DynamicHit extends Omit<Hit, 'strength' | 'scoped' | 'isAlias' | 'isCl
  * comes from source files, while one-line bundles are noisy and expensive to scan.
  */
 const GENERATED_FILE_AVG_LINE_LENGTH_THRESHOLD = 500;
-const MAX_FILE_LENGTH = 5_000_000;
+const MAX_FILE_SIZE = 5_000_000;
 const READ_CONCURRENCY = 16;
 
 function isIgnoredPath(relativePath: string): boolean {
   return /(?:^|\/)(?:\.curlydots|\.git|node_modules|dist|build)\//.test(relativePath);
 }
 
-/** Returns null for files that are binary, generated or unreadable. */
+/** Returns null for files that are binary, generated, unreadable or links, which may leave the repository. */
 export async function readSource(path: string): Promise<string | null> {
   try {
+    const file = await lstat(path);
+    if (!file.isFile() || file.size > MAX_FILE_SIZE) return null;
     const content = await Bun.file(path).text();
-    if (content.length > MAX_FILE_LENGTH || content.includes('\0')) return null;
+    if (content.includes('\0')) return null;
     const lineCount = content.split('\n').length;
     return content.length / lineCount > GENERATED_FILE_AVG_LINE_LENGTH_THRESHOLD ? null : content;
   } catch {
@@ -146,7 +151,7 @@ function createLineLookup(content: string): (offset: number) => number {
 /** Strings and property names without spaces, such as `'sunday'` or `sunday:`. */
 function collectValues(content: string): Set<string> {
   const values = new Set<string>();
-  for (const match of content.matchAll(/(?<=(['"`]))[\w.-]+(?=\1)|[\w-]+(?=\??:)/g)) {
+  for (const match of content.matchAll(/(?<=(['"`]))[\w.-]+(?=\1)|(?<![\w-])[\w-]+(?=\??:)/g)) {
     values.add(match[0]);
   }
   return values;
@@ -160,7 +165,14 @@ async function listFiles(options: SearchOptions): Promise<SourceFile[]> {
 
   const paths = await listFilesRespectingGitIgnore(searchDir, (filePath) => {
     const relativePath = filePath.replaceAll('\\', '/');
-    if (isIgnoredPath(relativePath) || isCatalog(relativePath)) return false;
+    if (
+      isIgnoredPath(relativePath) ||
+      isSensitiveFile(relativePath) ||
+      isGeneratedFile(relativePath) ||
+      isCatalog(relativePath)
+    ) {
+      return false;
+    }
     const isSearched =
       extensions.length === 0
         ? !isNoiseFile(relativePath)
@@ -178,7 +190,8 @@ async function listFiles(options: SearchOptions): Promise<SourceFile[]> {
     const detail = details[position];
     if (detail) files.push({ path, ...detail });
   });
-  return files;
+  // The same order on every machine, so that the same usages win.
+  return files.sort((a, b) => (a.relativePath < b.relativePath ? -1 : 1));
 }
 
 function rateHit(hit: Hit, statistics: SlotStatistics): number {
@@ -300,15 +313,6 @@ async function scanFiles(
   const projectValues = new Set<string>();
   const aliasMentions: Array<{ keys: string[]; slot: Slot }> = [];
 
-  const queue = files.values();
-  async function worker(): Promise<void> {
-    for (const file of queue) {
-      const content = await readSource(file.path);
-      if (content !== null) scanFile(file, content);
-      onFile();
-    }
-  }
-
   function scanFile(file: SourceFile, content: string): void {
     file.isTest = isTestFile(file.relativePath, content);
     const countsForStatistics = file.isSearched && !file.isTest;
@@ -396,7 +400,15 @@ async function scanFiles(
     }
   }
 
-  await Promise.all(Array.from({ length: READ_CONCURRENCY }, () => worker()));
+  for (let start = 0; start < files.length; start += READ_CONCURRENCY) {
+    const batch = files.slice(start, start + READ_CONCURRENCY);
+    const contents = await Promise.all(batch.map(({ path }) => readSource(path)));
+    batch.forEach((file, position) => {
+      const content = contents[position];
+      if (typeof content === 'string') scanFile(file, content);
+      onFile();
+    });
+  }
   for (const { keys, slot } of aliasMentions) {
     if (statistics.getTrust(slot) !== 'trusted') continue;
     for (const key of keys) mentionedKeys.add(key);
