@@ -75,10 +75,11 @@ export function extractContext(lines: string[], matchLine: number, filePath: str
   };
 }
 
-/** Size of the stored JSON, in which the server also escapes slashes. */
+/** Largest size of the stored JSON: the server escapes slashes, and may write `é` as `\u00e9`. */
 function getStoredSize(context: UsageContext): number {
   const json = JSON.stringify(context);
-  return Buffer.byteLength(json) + (json.match(/\//g)?.length ?? 0) + 1;
+  const escaped = json.match(/[^\0-\x7f]/g)?.length ?? 0;
+  return json.length + escaped * 5 + (json.match(/\//g)?.length ?? 0) + 1;
 }
 
 function limitContextSize(contexts: UsageContext[]): UsageContext[] {

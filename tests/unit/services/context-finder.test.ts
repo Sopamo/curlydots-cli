@@ -280,7 +280,7 @@ it('keeps the contexts of a key below the size of the database column', async ()
 
     expect(usages.length).toBeGreaterThan(1);
     expect(usages.length).toBeLessThan(10);
-    const stored = JSON.stringify(usages).replaceAll('/', '\\/');
+    const stored = JSON.stringify(usages).replaceAll('/', '\\/').replaceAll('ü', '\\u00fc');
     expect(Buffer.byteLength(stored)).toBeLessThan(65_535);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -302,5 +302,19 @@ it('never includes project credential files as uploaded context', async () => {
     expect(JSON.stringify(contexts)).not.toContain('private-access-token');
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it('reports progress without any file to search', async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'context-finder-empty-'));
+  try {
+    const progress: number[] = [];
+    await findContextForKeys([{ key: 'menu.open', sourceValue: 'Open' }], tempDir, {
+      onProgress: ({ current }) => progress.push(current),
+    });
+    expect(progress.every(Number.isFinite)).toBe(true);
+    expect(progress.at(-1)).toBe(1);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
   }
 });

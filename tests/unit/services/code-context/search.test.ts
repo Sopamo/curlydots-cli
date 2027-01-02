@@ -423,6 +423,25 @@ describe('unusual input', () => {
     expect(usages('Save all files')).toEqual(['a.tsx:2']);
   });
 
+  it('does not take jQuery and Go templates for selector functions', async () => {
+    const { get } = await search(
+      { 'a.js': "$.post('/api'); $.isArray(x);", 'b.tmpl': '{{if $.IsMirror}}{{$.Mirror}}{{end}}' },
+      ['post', 'is_array', 'filter.is_mirror', 'mirror'],
+    );
+    for (const key of ['post', 'is_array', 'filter.is_mirror', 'mirror']) {
+      expect(get(key).usages).toHaveLength(0);
+    }
+  });
+
+  it('accepts a word in front of the key only in translation calls', async () => {
+    const { get, usages } = await search(
+      { 'a.ts': "config.get('database.user.name');\nt('plugin.order.created');" },
+      ['user.name', 'order.created'],
+    );
+    expect(get('user.name').usages).toHaveLength(0);
+    expect(usages('order.created')).toEqual(['a.ts:2']);
+  });
+
   it('accepts names of object properties as keys', async () => {
     const keys = ['constructor', '__proto__', 'toString.valueOf'];
     const { usages } = await search({ 'a.ts': keys.map((key) => `t('${key}');`).join('\n') }, keys);
@@ -542,6 +561,20 @@ describe('files', () => {
       { translationsDirs: ['apps/*/{texts,copy}'] },
     );
     expect(get('menu.open').missing?.reason).toBe('not-found');
+  });
+
+  it('understands absolute translation directories', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'code-context-'));
+    directories.push(directory);
+    await mkdir(join(directory, 'texts'));
+    await writeFile(join(directory, 'texts/en.ts'), "t('menu.open')");
+    const results = await searchCodeContext({
+      keys: ['menu.open'],
+      searchDir: directory,
+      extensions: [],
+      translationsDirs: [join(directory, 'texts')],
+    });
+    expect(results.get('menu.open')?.usages).toHaveLength(0);
   });
 
   it('ignores generated code also with --extensions', async () => {

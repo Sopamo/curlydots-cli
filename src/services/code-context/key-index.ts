@@ -181,8 +181,11 @@ export class KeyIndex {
     const alias = this.aliases.get(text);
     if (alias) return alias;
     const marked = MARKED_KEY.exec(text)?.[1];
-    if (marked) return this.aliases.get(marked) ?? [];
-    // Plugins put their own name in front: `content-manager.restore.success.message`
+    return marked ? (this.aliases.get(marked) ?? []) : [];
+  }
+
+  /** Plugins put their own name in front: `content-manager.restore.success.message` */
+  resolvePluginKey(text: string): string[] {
     const rest = /^[\w-]+\.([\w-]+\.[\w.-]+)$/.exec(text)?.[1];
     return rest ? this.lookup(rest) : [];
   }

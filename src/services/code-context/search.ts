@@ -7,6 +7,7 @@
  */
 
 import { lstat } from 'node:fs/promises';
+import { isAbsolute, relative } from 'node:path';
 import { listFilesRespectingGitIgnore } from '../../utils/git-aware-files';
 import { findCommentRanges, isInRanges } from './comments';
 import {
@@ -160,7 +161,9 @@ function collectValues(content: string): Set<string> {
 async function listFiles(options: SearchOptions): Promise<SourceFile[]> {
   const { searchDir, extensions, translationsDirs = [] } = options;
   const files: SourceFile[] = [];
-  const isCatalog = createCatalogMatcher(translationsDirs);
+  const isCatalog = createCatalogMatcher(
+    translationsDirs.map((dir) => (isAbsolute(dir) ? relative(searchDir, dir) : dir)),
+  );
   const details: Array<Omit<SourceFile, 'path'>> = [];
 
   const paths = await listFilesRespectingGitIgnore(searchDir, (filePath) => {
@@ -345,14 +348,17 @@ async function scanFiles(
       line: getLine(offset),
       inComment: isInRanges(comments, offset),
     });
-    for (const { keys, offset, slot, strength, scoped, isAlias = false, isText } of references) {
+    for (const reference of references) {
+      const { keys, offset, slot, strength, scoped, isAlias = false } = reference;
       if (countsForStatistics) {
         if (isAlias) aliasMentions.push({ keys, slot });
         else for (const key of keys) mentionedKeys.add(key);
       }
       const wantedKeys = keys.filter((key) => wanted.has(key));
       if (wantedKeys.length === 0) continue;
-      const isClear = strength === 'strong' || (strength === 'medium' && isText === true);
+      const isClear =
+        !reference.isLoose &&
+        (strength === 'strong' || (strength === 'medium' && reference.isText === true));
       const hit: Hit = { ...describe(offset), slot, strength, scoped, isAlias, isClear };
       for (const key of wantedKeys) {
         const list = hits.get(key);

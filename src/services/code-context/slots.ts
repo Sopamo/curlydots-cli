@@ -42,10 +42,12 @@ const KNOWN_SLOTS: Partial<Record<SlotKind, RegExp>> = {
   property: /^(?:i18nKey|translationKey|labelKey|titleKey|messageKey|translation_key)$/,
   pipe: /^(?:translate|t|trans|transloco|i18n|i18next|localize|tr|lang)$/,
   method: /^(?:tr|t|translate|i18n|localized|trParams|plural)$/,
-  member: /^(?:\$?t|\$|R\.string|LL|S|m|loc|strings|LocaleKeys)$|transl|l10n|i18n|locali[sz]/i,
+  member: /^(?:\$?t|\$ =>|R\.string|LL|S|m|loc|strings|LocaleKeys)$|transl|l10n|i18n|locali[sz]/i,
 };
+/** `t(($) => $.menu.open)`, unlike `$.ajax` in jQuery and `$.Name` in Go templates. */
+export const SELECTOR = '$ =>';
 /** Every string in these positions is a key or a translatable text. */
-const CERTAIN_MEMBERS = new Set(['$', 'R.string']);
+const CERTAIN_MEMBERS = new Set([SELECTOR, 'R.string']);
 const KNOWN_TAGS =
   /^(?:Trans|Translate|Translation|FormattedMessage|FormatMessage|FormattedHTMLMessage|I18n|i18n-t|Localized|T)\.(?:id|key|path|keypath|i18nKey|k)$/;
 

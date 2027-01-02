@@ -11,7 +11,7 @@ import {
   type HelperScopes,
   type Scopes,
 } from './scopes';
-import { describeOuterCall, describeSlot, findSelectorRoot, type Slot } from './slots';
+import { describeOuterCall, describeSlot, findSelectorRoot, SELECTOR, type Slot } from './slots';
 
 export interface Reference {
   keys: string[];
@@ -22,6 +22,8 @@ export interface Reference {
   scoped: boolean;
   /** The code spells the key differently, as learned from the rest of the project. */
   isAlias?: boolean;
+  /** Something else is in front of the key, which only means the key in a translation call. */
+  isLoose?: boolean;
   /** The text has spaces, like source texts and unlike names. */
   isText?: boolean;
 }
@@ -204,7 +206,7 @@ export function collectReferences(
     text,
     offset,
     slot,
-    { scoped = false, isAlias = false } = {},
+    { scoped = false, isAlias = false, isLoose = false } = {},
   ) => {
     references.push({
       keys,
@@ -213,6 +215,7 @@ export function collectReferences(
       strength: getKeyStrength(text),
       scoped,
       isAlias,
+      isLoose,
       isText: /\s\S/.test(text),
     });
   };
@@ -324,7 +327,7 @@ export function collectReferences(
     let scoped = false;
     if (slot.kind === 'member' && slot.name === '$') {
       const root = findSelectorRoot(content, open - 2);
-      if (root) slot = { ...slot, root };
+      if (root) slot = { ...slot, name: SELECTOR, root };
     }
     const scope = slot.root ? findScope(scopes, slot.root, open) : undefined;
     const scopePrefixes = scope && !(scope.isOver && keys.length > 0) ? scope.prefixes : [];
@@ -344,16 +347,21 @@ export function collectReferences(
     if (keys.length === 0 && scope?.helper && scope.prefixes.length > 0) {
       observe({ kind: 'scope', name: scope.helper }, text, false);
     }
+    let isLoose = false;
     let isAlias = false;
     if (keys.length === 0) {
       keys = resolver.resolveAlias(text);
+      if (keys.length === 0) {
+        keys = index.resolvePluginKey(text);
+        isLoose = keys.length > 0;
+      }
       isAlias = keys.length > 0;
     }
     // Short texts without their namespace match by chance and prove nothing about the position.
     if (slot.kind !== 'other' && !(isAlias && getKeyStrength(text) === 'weak')) {
       observe(slot, text, keys.length > 0);
     }
-    if (keys.length > 0) add(keys, text, open, slot, { scoped, isAlias });
+    if (keys.length > 0) add(keys, text, open, slot, { scoped, isAlias, isLoose });
     else if (
       /^[\w$-]+(?:\.[\w$-]+)+$/.test(text) &&
       index.isNamespace(text) &&
@@ -405,7 +413,7 @@ type AddReference = (
   text: string,
   offset: number,
   slot: Slot,
-  details?: { scoped?: boolean; isAlias?: boolean },
+  details?: { scoped?: boolean; isAlias?: boolean; isLoose?: boolean },
 ) => void;
 
 const MEMBER_CHAIN =
@@ -475,6 +483,7 @@ function collectMembers(
       let scoped = false;
       if (name === '$') {
         const root = findSelectorRoot(content, offset);
+        if (root) slot.name = SELECTOR;
         const prefixes = [
           ...resolver.findNamespaceOption(end),
           ...(root ? (findScope(scopes, root, offset)?.prefixes ?? []) : []),
