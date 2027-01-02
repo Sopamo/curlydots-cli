@@ -614,6 +614,11 @@ describe('files', () => {
     ['deploy.sh', "METRIC='%users.count%'"],
     ['deploy.sh', "SCOPE='user:' 'read'"],
     ['client.go', 'scope := "user:" + "read"'],
+    ...['config.production.ts', 'config/production/metrics.ts', 'src/env.server.mjs'].map(
+      (path) => [path, "const resource = 'user';\nconst a = [`${resource}:read`, 'users.count'];"],
+    ),
+    ['settings.py', "METRICS = ['users.count', 'users.count_other_regions']"],
+    ['settings.py', "METRICS = ['users.count', 'all-users.count_other']"],
     ['plugin.xml', '<scope name="user." + name />'],
     ['settings.xml.dist', '<metric>users.count</metric>'],
   ])('needs the key itself in settings: %s with %s', async (path, line) => {

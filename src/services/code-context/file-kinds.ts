@@ -21,9 +21,17 @@ const CONFIG_EXTENSION = 'json5?|jsonc|ya?ml|toml|ini|conf|cfg|cnf|config|proper
 /** Settings name services and permissions, which look like keys, often next to passwords. */
 const CONFIG_FILE = new RegExp(`\\.(?:${CONFIG_EXTENSION})$`, 'i');
 
-/** Settings that are written as code. */
-const SETTINGS_CODE =
-  /(?:^|\/)(?:[\w.-]*(?:settings?|config|configuration|secrets?|credentials?)|env|environment|local|production|staging|development)\.(?:py|php|rb|[cm]?[jt]s|go|java|kt|cs|ex|exs)$|(?:^|\/)(?:config|settings|environments)\/(?:[^/]+\.[cm]?[jt]s|.+\.(?:py|php|rb|exs?))$/i;
+const SETTINGS_CODE_EXTENSION =
+  '(?:py|php|rb|[cm]?[jt]s|go|java|kts?|cs|exs?|rs|swift|dart|scala|lua)';
+
+/** Settings that are written as code: `settings.py`, `config.production.ts`, `config/production/mail.ts`. */
+const SETTINGS_CODE = [
+  `(?:^|/)[\\w.-]*(?:settings?|configs?|configuration|secrets?|credentials?)(?:[._-][\\w.-]*)?\\.${SETTINGS_CODE_EXTENSION}$`,
+  `(?:^|/)(?:env|environment|local|prod|production|staging|dev|development)(?:[._-][\\w.-]*)?\\.${SETTINGS_CODE_EXTENSION}$`,
+  `(?:^|/)(?:configs?|configuration|conf|env|environments?|secrets|credentials)/(?:.+/)?[^/]+\\.${SETTINGS_CODE_EXTENSION}$`,
+  // Also the name of a page, with its parts in directories below.
+  '(?:^|/)settings/(?:[^/]+\\.[cm]?[jt]s|.+\\.(?:py|php|rb|exs?))$',
+].map((pattern) => new RegExp(pattern, 'i'));
 
 /** Files that usually hold passwords or keys. Nothing of them may be uploaded. */
 const SENSITIVE_FILES = [
@@ -79,7 +87,7 @@ export function isConfigFile(relativePath: string): boolean {
 }
 
 export function isSettingsCode(relativePath: string): boolean {
-  return SETTINGS_CODE.test(relativePath);
+  return SETTINGS_CODE.some((pattern) => pattern.test(relativePath));
 }
 
 /** Neither known as code nor as template: `Dockerfile`, `plugin.xml`, `app.yml.dist`. */

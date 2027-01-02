@@ -450,15 +450,25 @@ export function collectReferences(
 /** How far behind the start of a reference its key can start: `settings.section.` or `%LANG:`. */
 const MAX_KEY_DISTANCE = 40;
 
+/** The key starts near the offset, and is not just a part of a longer name. */
+function isWritten(key: string, content: string, offset: number): boolean {
+  for (let distance = 0; distance <= MAX_KEY_DISTANCE; distance++) {
+    const start = offset + distance;
+    if (!content.startsWith(key, start)) continue;
+    const before = content[start - 1] ?? '';
+    const after = content.slice(start + key.length, start + key.length + 2);
+    if (!/[\w-]/.test(before) && !/^(?:[\w-]|\.\w)/.test(after)) return true;
+  }
+  return false;
+}
+
 /**
  * Settings are full of names that look like keys, often next to passwords. However a name was
  * found there, it only counts outside of a translation call when it is the key, letter by letter.
  */
 function requireWrittenKey(reference: Reference, content: string): Reference[] {
   const { keys, offset } = reference;
-  const written = keys.filter((key) =>
-    content.slice(offset, offset + key.length + MAX_KEY_DISTANCE).includes(key),
-  );
+  const written = keys.filter((key) => isWritten(key, content, offset));
   const others = keys.filter((key) => !written.includes(key));
   return [
     ...(written.length > 0 ? [{ ...reference, keys: written }] : []),
