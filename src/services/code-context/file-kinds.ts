@@ -26,8 +26,8 @@ const SENSITIVE_FILES = [
   // `.env`, `.env-production`, `.dev.vars`, `.npmrc`: settings of tools, never code.
   /(?:^|\/)\.[^/]+$/,
   /(?:^|\/)\.(?:ssh|aws|azure|gnupg|docker|kube|config)\//i,
-  /\.(?:env|vars|pem|key|p12|pfx|p8|jks|keystore|kdbx|tfvars|tfstate|ovpn|rdp)$/i,
-  /(?:^|\/)(?:_netrc|credentials|id_(?:rsa|dsa|ecdsa|ed25519)|wp-config\.php|local_?settings\.(?:py|php)|settings_local\.py)$/i,
+  /\.(?:env|vars|secrets?|pem|key|p12|pfx|p8|jks|keystore|kdbx|tfvars|tfvars\.json|tfstate|tfstate\.backup|ovpn|rdp)$/i,
+  /(?:^|\/)(?:env(?:\.(?:local|dev|development|prod|production|staging|test))?|_netrc|credentials|id_(?:rsa|dsa|ecdsa|ed25519)|wp-config\.php|local_?settings\.(?:py|php)|settings_local\.py)$/i,
   new RegExp(
     `(?:^|[/._-])(?:secrets?|credentials?|service[._-]?account|auth|tokens?|passwords?|passwd|database)(?:[._-][^/]*)?\\.(?:${CONFIG_EXTENSION}|xml|txt)$`,
     'i',

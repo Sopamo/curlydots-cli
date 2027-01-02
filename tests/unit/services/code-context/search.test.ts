@@ -99,6 +99,12 @@ describe('key spellings', () => {
     ],
     ['apostrophe in a comment', 'a.ts', "// don't\nt('menu.open') // isn't", 'menu.open'],
     ['parameter in the key', 'a.dart', "t('menu.open')", 'menu(rich).open'],
+    [
+      'Blade template with a color',
+      'a.blade.php',
+      `<td style="color: #333;">{{ __('menu.open') }}</td>`,
+      'menu.open',
+    ],
     ['shell argument', 'a.sh', 'echo "$(translate menu.open.now)"', 'menu.open.now'],
   ];
   for (const [name, file, code, key] of cases) {
@@ -550,6 +556,9 @@ describe('files', () => {
       'deploy/server.pem': line,
       '.dev.vars': line,
       '.env-production': line,
+      'env.local': line,
+      'app.secret': line,
+      'terraform.tfvars.json': line,
       '.envrc.local': line,
       'auth.json': line,
       'config/secrets.jsonc': line,

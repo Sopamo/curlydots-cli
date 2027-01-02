@@ -1,6 +1,6 @@
 export type Range = [start: number, end: number];
 
-const HASH_COMMENTS = new Set(['.py', '.rb', '.php', '.yaml', '.yml', '.sh', '.ex', '.exs']);
+const HASH_COMMENTS = new Set(['.py', '.rb', '.yaml', '.yml', '.sh', '.ex', '.exs']);
 const NO_SLASH_COMMENTS = new Set(['.py', '.rb', '.yaml', '.yml', '.html', '.htm', '.ex', '.exs']);
 
 /** Comments mention keys without showing how the text is used. */
@@ -15,6 +15,8 @@ export function findCommentRanges(content: string, extension: string): Range[] {
     sources.push('(?<![^\\s{}();,])//[^\\n]*');
   }
   if (HASH_COMMENTS.has(extension)) sources.push('(?<=^[ \\t]*|\\s)#(?![{\\[])[^\\n]*');
+  // Templates have colors and links as well: `style="color: #333"`.
+  if (extension === '.php') sources.push('(?<=^[ \\t]*)#(?![{\\[])[^\\n]*');
   const ranges: Range[] = [];
   if (sources.length === 0) return ranges;
   for (const match of content.matchAll(new RegExp(sources.join('|'), 'gm'))) {

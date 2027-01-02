@@ -250,6 +250,7 @@ export function collectReferences(
     if (scoped.length === 0 && first !== '') dynamic.push({ parts, offset: open, slot });
   };
 
+  const constants = new Map<string, string | undefined>();
   const closingQuotes = new Set<number>();
   for (const match of content.matchAll(/['"`]/g)) {
     const open = match.index;
@@ -293,7 +294,10 @@ export function collectReferences(
       }
       // `${SECTION}.title` with `const SECTION = 'settings.about'` in the same file
       const constant = interpolated[0] === '' ? /^\$\{(\w+)\}/.exec(raw)?.[1] : undefined;
-      const value = constant ? findConstant(content, constant) : undefined;
+      if (constant && !constants.has(constant)) {
+        constants.set(constant, findConstant(content, constant));
+      }
+      const value = constant ? constants.get(constant) : undefined;
       if (value !== undefined) {
         interpolated.splice(0, 2, `${value}${interpolated[1] ?? ''}`);
         const slot = describeSlot(content, open, close);
