@@ -200,6 +200,11 @@ export class KeyIndex {
     return /\p{L}{2}/u.test(shape.replace(/<>|\{\}/g, '')) ? (this.shapes.get(shape) ?? []) : [];
   }
 
+  /** The text is a key of the catalog, letter by letter. */
+  has(text: string): boolean {
+    return this.keys.has(text);
+  }
+
   isNamespace(text: string): boolean {
     return this.namespaces.has(text);
   }
@@ -215,7 +220,9 @@ export class KeyIndex {
    * @param isExact - Only the notation of the catalog, not `ns:key`, `a|b` or plural forms
    */
   resolve(text: string, isExact = false): string[] {
-    if (isExact) return this.keys.has(text) ? [text] : this.resolveMarked(text);
+    if (isExact) {
+      return [text, MARKED_KEY.exec(text)?.[1] ?? ''].filter((key) => this.keys.has(key));
+    }
     const direct = this.lookup(text);
     if (direct.length > 0) return direct;
     if (text === '') return direct;

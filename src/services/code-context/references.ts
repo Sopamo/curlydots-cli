@@ -1,7 +1,7 @@
 /** Collects every place in a file that may refer to a translation key. */
 
 import { findRange, maskRanges, type Range } from './comments';
-import { isConfigFile, isSettingsCode, isSourceFile } from './file-kinds';
+import { isConfigFile, isSettingsCode, isSourceFile, isUnknownFile } from './file-kinds';
 import { getKeyStrength, type KeyIndex, type KeyStrength } from './key-index';
 import { createKeyResolver, type KeyResolver } from './resolver';
 import {
@@ -12,7 +12,14 @@ import {
   type HelperScopes,
   type Scopes,
 } from './scopes';
-import { describeOuterCall, describeSlot, findSelectorRoot, SELECTOR, type Slot } from './slots';
+import {
+  describeOuterCall,
+  describeSlot,
+  findSelectorRoot,
+  isKnownSlot,
+  SELECTOR,
+  type Slot,
+} from './slots';
 
 export interface Reference {
   keys: string[];
@@ -186,7 +193,7 @@ export function collectReferences(
   content: string,
   relativePath: string,
   index: KeyIndex,
-  observe: SlotObserver,
+  observeSlot: SlotObserver,
   comments: Range[] = [],
   projectHelpers?: HelperScopes,
 ): FileReferences {
@@ -197,6 +204,13 @@ export function collectReferences(
   // Elsewhere, values such as `user:read` are permissions and the like.
   const isCode = isSourceFile(relativePath);
   const isSettings = isSettingsCode(relativePath);
+  const isStrict =
+    isConfig || isSettings || (isUnknownFile(relativePath) && !content.startsWith('#!'));
+  // Permissions in settings say nothing about where the project has its keys. Sentences do.
+  const observe: SlotObserver = (slot, text, isKey) => {
+    const isProof = index.has(text) || isKnownSlot(slot) || /\s\S/.test(text);
+    if (!isStrict || !isKey || isProof) observeSlot(slot, text, isKey);
+  };
   // Code that is commented out declares nothing.
   const code = isConfig ? content : maskRanges(content, comments);
   const scopes: Scopes = isConfig ? new Map() : findScopes(code, relativePath, index);
@@ -332,9 +346,9 @@ export function collectReferences(
     if (keys.length === 0 && text.length >= 5) {
       const joined = joinNeighbors(content, text, close);
       if (joined !== undefined) {
-        const joinedKeys = index.resolve(joined);
+        const joinedKeys = index.resolve(joined, !isCode);
         if (joinedKeys.length > 0) {
-          add(joinedKeys, joined, open, slot);
+          add(joinedKeys, joined, open, slot, { isLoose: !index.isPlainSpelling(joined) });
           observe(slot, joined, true);
           continue;
         }
@@ -382,9 +396,7 @@ export function collectReferences(
     if (slot.kind !== 'other' && !(isAlias && getKeyStrength(text) === 'weak')) {
       observe(slot, text, keys.length > 0 && !isPluginKey);
     }
-    const isLoose =
-      isPluginKey ||
-      (isSettings ? !keys.includes(text) : !isAlias && !scoped && !index.isPlainSpelling(text));
+    const isLoose = isPluginKey || (!isAlias && !scoped && !index.isPlainSpelling(text));
     if (keys.length > 0) add(keys, text, open, slot, { scoped, isAlias, isLoose });
     else if (
       /^[\w$-]+(?:\.[\w$-]+)+$/.test(text) &&
@@ -426,8 +438,32 @@ export function collectReferences(
     collectMarkupText(content, resolver, observe, add);
   }
   if (isShellScript(content, relativePath)) collectShellWords(content, resolver, observe, add);
-  if (isSettings) for (const reference of dynamic) reference.needsTrust = true;
-  return { references, dynamic, usedScopes, helpers };
+  if (!isStrict) return { references, dynamic, usedScopes, helpers };
+  return {
+    references: references.flatMap((reference) => requireWrittenKey(reference, content)),
+    dynamic: dynamic.map((reference) => ({ ...reference, needsTrust: true })),
+    usedScopes,
+    helpers,
+  };
+}
+
+/** How far behind the start of a reference its key can start: `settings.section.` or `%LANG:`. */
+const MAX_KEY_DISTANCE = 40;
+
+/**
+ * Settings are full of names that look like keys, often next to passwords. However a name was
+ * found there, it only counts outside of a translation call when it is the key, letter by letter.
+ */
+function requireWrittenKey(reference: Reference, content: string): Reference[] {
+  const { keys, offset } = reference;
+  const written = keys.filter((key) =>
+    content.slice(offset, offset + key.length + MAX_KEY_DISTANCE).includes(key),
+  );
+  const others = keys.filter((key) => !written.includes(key));
+  return [
+    ...(written.length > 0 ? [{ ...reference, keys: written }] : []),
+    ...(others.length > 0 ? [{ ...reference, keys: others, scoped: false, isLoose: true }] : []),
+  ];
 }
 
 /** `AppLocalizations.of(context)!.title`, `S.current.title` */

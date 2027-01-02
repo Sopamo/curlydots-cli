@@ -602,6 +602,32 @@ describe('files', () => {
     expect(metric.get('users.count_other').usages).toHaveLength(0);
   });
 
+  it.each([
+    ['settings.py', "SCOPE = 'user:' + 'read'"],
+    ['settings.py', "SCOPE = 'user.' 'read'"],
+    ['settings.py', "METRIC = 'users.count'"],
+    ['settings.py', "SCOPE = f'user.{name}'"],
+    ['config/secrets.ts', "const resource = 'user';\nconst scope = `${resource}:read`;"],
+    ['config/secrets.ts', "const resource = 'user';\nconst scope = `${resource}.read`;"],
+    ['config/secrets.ts', "const scope = 'user.' + name;"],
+    ['appsettings.json', '{"Metric": "%users.count%"}'],
+    ['deploy.sh', "METRIC='%users.count%'"],
+    ['deploy.sh', "SCOPE='user:' 'read'"],
+    ['client.go', 'scope := "user:" + "read"'],
+    ['plugin.xml', '<scope name="user." + name />'],
+    ['settings.xml.dist', '<metric>users.count</metric>'],
+  ])('needs the key itself in settings: %s with %s', async (path, line) => {
+    const { get } = await search(
+      { [path]: `token: abc\n${line}` },
+      ['user.read', 'users.count_other'],
+      {
+        knownKeys: ['user.read', 'user.write', 'users.count', 'users.count_other'],
+      },
+    );
+    expect(get('user.read').usages).toHaveLength(0);
+    expect(get('users.count_other').usages).toHaveLength(0);
+  });
+
   it('finds keys of a menu in the settings', async () => {
     const { usages } = await search(
       {

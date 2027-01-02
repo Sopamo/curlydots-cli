@@ -53,6 +53,10 @@ const LANGUAGE_PATH =
 const SOURCE_FILE =
   /\.(?:[cm]?[jt]sx?|vue|svelte|astro|html?|xhtml|hbs|handlebars|mustache|ejs|pug|jade|liquid|twig|njk|php|phtml|erb|haml|slim|rb|py|jinja2?|j2|go|tmpl|gohtml|rs|java|kt|kts|swift|mm?|dart|cs|cshtml|razor|ex|exs|heex|eex|elm|scala|qml|lua|cpp|cc|hpp)$/i;
 
+/** Scripts and templates that only count when they contain the key as it is in the catalog. */
+const OTHER_CODE =
+  /\.(?:g[jt]s|sh|bash|zsh|fish|ps1|psm1|bat|cmd|xaml|axaml|ui|blp|desktop|lp|vim|p[lm]|tcl|nix|r|jl|fs|vb|pas|dfm|lfm|c|h|hh|cxx|groovy|gradle|scm|el|clj[sc]?|hs|ml|cr|nim|zig|v|gd|tscn|as|hx|coffee|mts|cts|marko|ftlh?|mjml|tpl|latte|blade|volt|vm|jsp|jspx|tag|asp|aspx|ascx|rhtml|dust|eta|edge)$/i;
+
 export function isTestFile(relativePath: string, content: string): boolean {
   if (TEST_PATH.test(relativePath)) return true;
   return TEST_DIRECTORY.test(relativePath) && TEST_CODE.test(content);
@@ -76,6 +80,11 @@ export function isConfigFile(relativePath: string): boolean {
 
 export function isSettingsCode(relativePath: string): boolean {
   return SETTINGS_CODE.test(relativePath);
+}
+
+/** Neither known as code nor as template: `Dockerfile`, `plugin.xml`, `app.yml.dist`. */
+export function isUnknownFile(relativePath: string): boolean {
+  return !isSourceFile(relativePath) && !OTHER_CODE.test(relativePath);
 }
 
 export function isSourceFile(relativePath: string): boolean {
